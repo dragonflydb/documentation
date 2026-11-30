@@ -75,8 +75,6 @@ On this page, you will find information on how to create, configure, and connect
   in the data store row and then select **Edit**.
 - **Dragonfly Cloud performs data store updates with zero downtime for Swarm (cluster mode) and near zero downtime (typically under 5 seconds) for single master data stores**.
 
----
-
 ## Cluster Mode
 
 Dragonfly Cloud offers the following cluster modes to satisfy your scaling needs.
@@ -303,6 +301,21 @@ and `<datastore-id>` with your data store ID:
 TOKEN=$(az account get-access-token --scope "api://<application-id>/.default" --query accessToken -o tsv)
 redis-cli -h <datastore-id>.dragonflydb.cloud -p 6385 --pass "$TOKEN" --tls
 ```
+
+## Maintenance Window
+
+A maintenance window controls when Dragonfly Cloud can start scheduled software updates for an existing data store.
+By default, the window is set to **Anytime**, which lets Dragonfly Cloud apply updates according to its rollout schedule.
+You can still make manual configuration changes outside the maintenance window.
+
+1. On the **Data Stores** tab, open the three-dot menu in the row for your data store and choose **Maintenance > Window**.
+2. In **Maintenance Window**, select **Custom**. Switching from **Anytime** sets a weekly window that lasts one hour.
+3. Select a **Weekday** and **Hour (UTC)**. For example, a one-hour window starting at **02:00 UTC** on **Sunday**
+   allows scheduled updates to start between 02:00 and 03:00 UTC each Sunday. The drawer shows a preview of the
+   start time in your preferred time zone.
+4. Click **Update**.
+
+To remove the restriction, select **Anytime** and click **Update**. The **Development** compute tier supports only **Anytime**.
 
 ## Tags
 
