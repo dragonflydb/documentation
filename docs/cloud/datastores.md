@@ -75,6 +75,35 @@ On this page, you will find information on how to create, configure, and connect
   in the data store row and then select **Edit**.
 - **Dragonfly Cloud performs data store updates with zero downtime for Swarm (cluster mode) and near zero downtime (typically under 5 seconds) for single master data stores**.
 
+### Pausing Automatic Updates
+
+You can temporarily exclude a data store, or all data stores in your account, from automatic Dragonfly version rollouts.
+Updates that have already started will complete, and you can still update versions manually.
+Changing these settings requires permission to update data stores.
+
+To pause automatic updates for one data store:
+
+1. On the **Data Stores** page, open the three-dot menu in the data store row.
+2. Select **Maintenance** -> **Automatic Updates**.
+3. Set **Automatic Updates** to **Paused** and choose a future date and time under **Paused Until**.
+4. Click **Update**.
+
+To pause automatic updates for all data stores in an account:
+
+1. Open the account menu in the upper-right corner and select **Settings**.
+2. Set **Automatic Updates** to **Paused** and choose a future date and time under **Paused Until**.
+3. Click **Update**.
+
+The selected time is shown in your configured time zone. Once the pause expires, the affected data stores
+are eligible for automatic rollouts again. To end a pause earlier, return to the same settings, select **Active**,
+and click **Update**.
+
+Account-wide and individual data store pauses are independent. If both apply to a data store, it remains
+excluded from automatic rollouts until both pauses have expired or been cleared. Setting one scope to **Active**
+does not clear a pause at the other scope.
+
+---
+
 ## Cluster Mode
 
 Dragonfly Cloud offers the following cluster modes to satisfy your scaling needs.
