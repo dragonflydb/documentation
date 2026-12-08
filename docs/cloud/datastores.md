@@ -75,7 +75,9 @@ On this page, you will find information on how to create, configure, and connect
   in the data store row and then select **Edit**.
 - **Dragonfly Cloud performs data store updates with zero downtime for Swarm (cluster mode) and near zero downtime (typically under 5 seconds) for single master data stores**.
 
-### Pausing Automatic Updates
+### Automatic Updates
+
+#### Pausing Automatic Updates
 
 You can temporarily exclude a data store, or all data stores in your account, from automatic Dragonfly version rollouts.
 Updates that have already started will complete, and you can still update versions manually.
@@ -101,6 +103,14 @@ and click **Update**.
 Account-wide and individual data store pauses are independent. If both apply to a data store, it remains
 excluded from automatic rollouts until both pauses have expired or been cleared. Setting one scope to **Active**
 does not clear a pause at the other scope.
+
+#### Canary Data Stores
+
+You can prioritize a data store in automatic Dragonfly version rollouts by selecting **Canary** in its
+**Maintenance** -> **Automatic Updates** settings. DEV-tier data stores are also prioritized.
+
+Changes to **Canary** affect pending rollouts, not updates that have already started. A paused data store
+remains excluded from automatic rollouts even if it is marked as a canary.
 
 ---
 
