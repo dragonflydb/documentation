@@ -32,11 +32,11 @@ A user can be `ON` or `OFF`. By default, all users (except `default`) are `OFF` 
 ## Passwords
 
 A password can be set using the `>` character followed by the password. For example: `ACL SETUSER Mike >mypassword`, creates the user `Mike` with
-pass `mypassword`. Currently, each user can have only one password.
+pass `mypassword`. A user can have several passwords and can authenticate with any of them.
 
 The special word `nopass` allows the user to `AUTH` using any password.
 
-Note that subsequent uses of `>` on already existing users, update the password.
+Note that subsequent uses of `>` on already existing users add a password. `<password` removes one password, and `resetpass` removes all of them.
 
 ## Authentication
 
@@ -52,9 +52,64 @@ active and authenticated connections.
 Also note that the flag `--requirepass` also changes the `default` user password. So, if during Dragonfly startup the flag `requirepass` is set,
 then the `default` user's password will be the one specified in that flag.
 
+## External Authentication
+
+Dragonfly can delegate authentication to an HTTP service that you run, called the auth agent on this page.
+The agent checks the credentials of every `AUTH`, for example a token issued by your identity provider, and tells Dragonfly which ACL user the connection becomes.
+
+Enable external authentication at startup with [`--auth_validate`](./flags.md#--auth_validate) and the URL of the agent in [`--auth_validate_url`](./flags.md#--auth_validate_url):
+
+```bash
+./dragonfly --auth_validate --auth_validate_url=http://127.0.0.1:8080/validate
+```
+
+[`--auth_validate_timeout_ms`](./flags.md#--auth_validate_timeout_ms) limits how long Dragonfly waits for the agent, 300 milliseconds by default. The three flags can only be set at startup.
+
+For every `AUTH` and `HELLO ... AUTH`, Dragonfly sends a `POST` request to the URL, with the content type `application/json` and a body such as:
+
+```json
+{"username": "alice", "password": "my-token"}
+```
+
+`username` is the user name of `AUTH <username> <password>`, or `default` for `AUTH <password>`. `password` is the password or token that the client sent.
+
+The agent accepts the credentials with the status `200` and a JSON body such as:
+
+```json
+{"valid": true, "username": "app", "exp": 1798761600}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `valid` | `true` to accept the credentials. |
+| `username` | The ACL user that the connection becomes. The user must exist and be `ON`. It can differ from the name that the client sent. |
+| `exp` | Optional. The Unix time in seconds at which the authentication expires. |
+
+In every other case, `AUTH` fails with `WRONGPASS invalid username-password pair or user is disabled.`:
+`valid` is not `true`, `username` is missing or names a user that does not exist or is `OFF`, `exp` is in the past, the status is not `200`, or the agent does not answer in time.
+`AUTH` also fails when `--auth_validate_url` is empty or is not an `http://` URL.
+
+```shell
+dragonfly> PING
+(error) NOAUTH Authentication required.
+dragonfly> AUTH alice my-token
+OK
+dragonfly> ACL WHOAMI
+"app"
+```
+
+With external authentication:
+
+- Every connection must authenticate before it runs other commands, even when the `default` user has no password.
+- The passwords of the ACL users are not used: only the agent decides. Dragonfly does not cache its answers, so every `AUTH` is one request to the agent.
+- The connection has the permissions of the ACL user that the agent named.
+- Once the time in `exp` has passed, the connection gets `NOAUTH JWT token expired, please re-authenticate.` for its commands until it sends `AUTH` again.
+- Connections to the [admin port](./flags.md#--admin_port) do not use the agent. They authenticate with the `--requirepass` password.
+- The Memcached port has no authentication, with or without an agent.
+
 :::warning
-When JWT validation is enabled, the password or token of every `AUTH` command is sent to the validation endpoint in cleartext.
-Run the endpoint on the same host or on a trusted private network only.
+The agent receives the password or token of every `AUTH` in cleartext, because only `http://` URLs are supported.
+Run the agent on the same host or on a trusted private network only.
 :::
 
 ## ACL Groups
@@ -110,6 +165,8 @@ Note that the syntax is similar to the ACL groups, but without the prefix `@`.
 
 The special `+ALL` (note without the `@`) is used to denote all the currently implemented commands.
 
+`AUTH`, `HELLO`, `QUIT` and `RESET` are always allowed: command rules do not apply to them.
+
 ## Key Permissions
 
 It's also possible to restrict operations on given keys. Note, users are permitted to execute a command only when their ACL's both include that command (or group)
@@ -121,6 +178,14 @@ and contain a key pattern that matches the keys of the command. A command that b
 - `%RW~<pattern>`: Alias for `~<pattern>`.
 - `allkeys`: Alias for `~*`.
 - `resetkeys`: Removes all the key patterns from the list of key patterns the user can access.
+
+Some commands reach keys that are not among their arguments, so they are checked in a different way:
+
+- `FT.*` commands are checked against the key prefixes of the index. Commands that read an index, such as `FT.SEARCH`, `FT.AGGREGATE` and `FT.INFO`,
+  need read access to every prefix of the index, for example `%R~user:*` or `~user:*` for an index created with `PREFIX 1 user:`.
+  `FT.CREATE`, `FT.ALTER`, `FT.DROPINDEX`, `FT.SYNUPDATE` and the alias commands need read and write access to every prefix from one pattern, such as `~user:*`.
+  An index created without `PREFIX` covers all keys and needs `~*`.
+- `SORT` and `SORT_RO` with a `BY` pattern or a `GET` option need read access to all keys, `~*` or `%R~*`, because these options read keys whose names are built from the sorted elements.
 
 ## Pub/Sub Permissions
 

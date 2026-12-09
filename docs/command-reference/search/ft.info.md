@@ -26,7 +26,8 @@ is index name. You must first create the index using [`FT.CREATE`](./ft.create.m
 
 ## Return
 
-`FT.INFO` returns a flat array reply with pairs of keys and values under both RESP2 and RESP3.
+`FT.INFO` returns a flat array reply with pairs of keys and values.
+With RESP3, it returns a map: `index_definition` and each entry of `attributes` are maps as well, and the options of an attribute that take no value, such as `SORTABLE` and `UNF`, are listed in its `flags` array.
 
 Returned values include:
 
@@ -44,6 +45,7 @@ Returned values include:
 - `stopwords_list`: custom stopwords list (only present when custom stopwords are configured).
 
 The entries within `attributes` follow schema declaration order.
+The integer parameters of an attribute, such as `blocksize`, `dim` and `M`, are integer replies.
 
 ## Examples
 
@@ -84,7 +86,7 @@ dragonfly> FT.INFO idx
         5) "type"
         6) "NUMERIC"
         7) "blocksize"
-        8) "10000"
+        8) (integer) 10000
         9) "SORTABLE"
        10) "UNF"
     3) 1) "identifier"

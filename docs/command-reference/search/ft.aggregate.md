@@ -157,6 +157,10 @@ selects the dialect version to use for the query.
 ## Return
 
 `FT.AGGREGATE` returns an array reply with aggregated results based on the specified grouping and reduction operations.
+A row contains only the fields that its document has.
+Numbers are returned as strings: integers without a fraction, and other numbers with up to 12 significant digits.
+
+With RESP3, `FT.AGGREGATE` returns a map in the format of [`FT.SEARCH`](./ft.search.md#return): each entry of `results` holds the fields of one row in `extra_attributes`.
 
 :::info Limited support
 FT.AGGREGATE has partial support in Dragonfly. Some advanced aggregation functions and options may not be fully implemented.

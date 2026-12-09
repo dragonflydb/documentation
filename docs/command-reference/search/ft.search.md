@@ -9,6 +9,7 @@ description: Searches the index with a query, returning docs or just IDs
     FT.SEARCH index query
       [NOCONTENT]
       [WITHSCORES]
+      [WITHPAYLOADS]
       [SCORER scorer_name]
       [BM25STD_TANH_FACTOR factor]
       [LOAD count identifier [AS property] [ identifier [AS property] ...]]
@@ -49,6 +50,7 @@ The query language supports the following operators:
 - `w'glob*pattern'` — glob wildcard matching on TEXT and TAG fields (e.g., `w'py*'` matches `python`).
 - `"exact phrase"` — exact phrase search; use `"term1 term2"~N` (slop) to allow up to `N` word gaps between terms.
 - `term=>{$weight: value}` — applies a query-time weight to a term. Term weights can also be used inside field groups.
+- `%term%` — fuzzy match: words within one edit of the term; `%%term%%` and `%%%term%%%` allow two and three edits.
 
 Configured stopwords are removed from textual query terms before search.
 `FT.CREATE ... STOPWORDS 0` disables stopword removal.
@@ -68,6 +70,13 @@ This is useful if Dragonfly is storing an index on an external document collecti
 <summary><code>WITHSCORES</code></summary>
 
 includes the relevance score of each result in the reply. When `WITHSCORES` is set without an explicit `SCORER`, the default scorer is `BM25STD`.
+</details>
+
+<details open>
+<summary><code>WITHPAYLOADS</code></summary>
+
+adds a payload entry for each document to the reply, after the document ID and the score. Dragonfly does not store document payloads, so the entry is always null.
+It keeps the reply layout that clients sending `WITHPAYLOADS` expect.
 </details>
 
 <details open>
@@ -117,6 +126,8 @@ This applies to both text and numeric attributes.
 Attributes needed for `SORTBY` should be declared as `SORTABLE` in the index in order to be available with very low latency.
 Note that this adds memory overhead.
 
+A document that is returned in full also includes the sort attribute under its attribute name, for example `price` next to `$` for a JSON document. A hash field with the same name keeps its stored value.
+
 :::note About `SORTBY`
 The attribute used in `SORTBY` must be declared as `SORTABLE` in the index upon creation.
 :::
@@ -159,6 +170,17 @@ Multiple `FILTER` clauses can be used to apply filters on different fields.
 `FT.SEARCH` returns an array reply, where the first element is an integer reply of the total number of results, and then array reply pairs of document IDs, and array replies of attribute/value pairs.
 
 When `WITHSCORES` is used, each result entry includes the relevance score between the document ID and the attribute/value pairs.
+
+Without `RETURN`, the fields of a hash are returned as they are stored.
+Numbers that Dragonfly reads from the index or computes, such as a `NUMERIC` attribute listed in `RETURN`, the sort attribute or a vector distance, are returned as strings: integers without a fraction, and other numbers with up to 12 significant digits.
+
+With RESP3, `FT.SEARCH` returns a map:
+
+- `total_results`: the total number of results.
+- `results`: an array with one map for each returned document. Its `id` is the document ID and `extra_attributes` is a map of the attribute/value pairs, which is absent with `NOCONTENT`.
+  `score` is present with `WITHSCORES` and `payload` with `WITHPAYLOADS`. `values` is always an empty array.
+- `attributes` and `warning`: empty arrays.
+- `format`: `STRING`. Attribute values are returned as strings.
 
 :::note Notes
 - If `NOCONTENT` is given, an array is returned where the first element is the total number of results, and the rest of the members are document IDs.

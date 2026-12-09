@@ -147,6 +147,7 @@ Here is the meaning of all fields in the **server** section:
 *   `dragonfly_version`: Version of the Dragonfly server
 *   `redis_mode`: The server's mode ("standalone", "sentinel" or "cluster")
 *   `arch_bits`: Architecture (32 or 64 bits)
+*   `run_id`: Identifier of the Dragonfly server. It has the same value as `master_replid` in the replication section
 *   `multiplexing_api`: Event loop mechanism used by Dragonfly
 *   `tcp_port`: TCP/IP listen port
 *   `uptime_in_seconds`: Number of seconds since Dragonfly server start
@@ -185,9 +186,10 @@ used and released by Dragonfly, but not given back to the system. The
 
 Here is the meaning of all fields in the **persistence** section:
 
-* `last_save`: Epoch based timestamp of last successful save
-* `last_save_duration_sec`: Duration of the last save operation in seconds
-* `last_save_file`: File path of last save file
+* `last_success_save`: Epoch based timestamp of last successful save
+* `last_success_save_duration_sec`: Duration of the last save operation in seconds
+* `last_saved_file`: File path of last save file
+* `aof_enabled`: `1` if the [append-only file](../../managing-dragonfly/aof.md) is enabled, otherwise `0`. With AOF enabled, the section also has the `aof_*` fields described in [Monitoring](../../managing-dragonfly/aof.md#monitoring)
 
 Here is the meaning of all fields in the **stats** section:
 
@@ -208,6 +210,9 @@ Here is the meaning of all fields in the **stats** section:
 *   `keyspace_misses`: Number of failed lookup of keys in the main dictionary
 *   `total_reads_processed`: Total number of read events processed
 *   `total_writes_processed`: Total number of write events processed
+*   `tracking_total_keys`: Number of keys in the [client tracking](./client-tracking.md) table
+*   `tracking_keys_conn_mem`: Estimated memory in bytes used by the client tracking table: the tracked keys and the sets of connections that track them
+*   `tracking_evicted_keys`: Number of tracked keys that were dropped from the table, with invalidation messages sent to their clients, because of the [`--tracking_table_max_keys`](../../managing-dragonfly/flags.md#--tracking_table_max_keys) limit
 
 Here is the meaning of all fields in the **replication** section:
 

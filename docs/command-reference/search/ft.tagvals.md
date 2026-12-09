@@ -25,7 +25,7 @@ Use `FT.TAGVALS` if your tag indexes things like cities, categories, and so on.
 
 ## Limitations
 
-`FT.TAGVALS` provides no paging or sorting, and the tags are not alphabetically sorted.
+`FT.TAGVALS` provides no paging or sorting options. The tags are returned in lexicographical order.
 `FT.TAGVALS` only operates on tag fields.
 The returned strings are lowercase with whitespaces removed, but otherwise unchanged.
 

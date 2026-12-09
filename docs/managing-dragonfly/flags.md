@@ -102,7 +102,7 @@ flags which include specified substring in either in the name, description or pa
   `default: ""`
 
 ### `--aof`
-  If true, each shard logs its writes to an append-only file in `--dir`. Experimental; see [Append Only File (AOF)](./aof.md) for the requirements and limitations.
+  If true, each shard logs its writes to an append-only file in `--dir`. See [Append Only File (AOF)](./aof.md) for the requirements.
 
   `default: false`
 
