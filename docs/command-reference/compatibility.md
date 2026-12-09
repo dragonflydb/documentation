@@ -52,11 +52,14 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">EXPIRE</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">EXPIREAT</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">EXPIRETIME</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">FIELDEXPIRE</span> | <span class="support dragonfly">Dragonfly-specific</span> |  |
+|  | <span class="command">FIELDTTL</span> | <span class="support dragonfly">Dragonfly-specific</span> |  |
 |  | <span class="command">KEYS</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">MIGRATE</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">MOVE</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">OBJECT ENCODING</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">OBJECT FREQ</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">OBJECT HELP</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">OBJECT IDLETIME</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">OBJECT REFCOUNT</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">PERSIST</span> | <span class="support supported">Fully supported</span> |  |
@@ -73,6 +76,7 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">SHRINK</span> | <span class="support dragonfly">Dragonfly-specific</span> |  |
 |  | <span class="command">SORT</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">SORT_RO</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">STICK</span> | <span class="support dragonfly">Dragonfly-specific</span> |  |
 |  | <span class="command">TOUCH</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">TTL</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">TYPE</span> | <span class="support supported">Fully supported</span> |  |
@@ -81,8 +85,11 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">WAITAOF</span> | <span class="support unsupported">Unsupported</span> |  |
 | <span class="family">Hash</span> | <span class="command">HDEL</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">HEXISTS</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">HEXPIREAT</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">HEXPIRETIME</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">HGET</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">HGETALL</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">HGETDEL</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">HGETEX</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">HINCRBY</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">HINCRBYFLOAT</span> | <span class="support supported">Fully supported</span> |  |
@@ -90,12 +97,18 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">HLEN</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">HMGET</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">HMSET</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">HPERSIST</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">HPEXPIRE</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">HPEXPIREAT</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">HPEXPIRETIME</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">HPTTL</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">HRANDFIELD</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">HSCAN</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">HSET</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">HSETEX</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">HSETNX</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">HSTRLEN</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">HTTL</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">HVALS</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">HEXPIRE</span> | <span class="support supported">Fully supported</span> |  |
 | <span class="family">HyperLogLog</span> | <span class="command">PFADD</span> | <span class="support supported">Fully supported</span> |  |
@@ -128,6 +141,7 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 | <span class="family">PubSub</span> | <span class="command">PSUBSCRIBE</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">PUBLISH</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">PUBSUB CHANNELS</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">PUBSUB HELP</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">PUBSUB NUMPAT</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">PUBSUB NUMSUB</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">PUBSUB SHARDCHANNELS</span> | <span class="support supported">Fully supported</span> |  |
@@ -143,6 +157,7 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">EVALSHA</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">EVALSHA_RO</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">FCALL</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">FCALL_RO</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">FUNCTION FLUSH</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">FUNCTION *</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">SCRIPT LOAD</span> | <span class="support supported">Fully supported</span> |  |
@@ -150,11 +165,15 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">SCRIPT FLUSH</span> | <span class="support partial">Partially supported</span> | Missing: ASYNC, SYNC. |
 |  | <span class="command">SCRIPT DEBUG</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">SCRIPT KILL</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">SCRIPT HELP</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">SCRIPT LATENCY</span> | <span class="support dragonfly">Dragonfly-specific</span> |  |
+|  | <span class="command">SCRIPT LIST</span> | <span class="support dragonfly">Dragonfly-specific</span> |  |
 | <span class="family">Server</span> | <span class="command">ACL CAT</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">ACL DELUSER</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">ACL DRYRUN</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">ACL GENPASS</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">ACL GETUSER</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">ACL HELP</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">ACL LIST</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">ACL LOAD</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">ACL LOG</span> | <span class="support supported">Fully supported</span> |  |
@@ -169,9 +188,11 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">COMMAND DOCS</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">COMMAND GETKEYS</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">COMMAND GETKEYSANDFLAGS</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">COMMAND HELP</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">COMMAND INFO</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">COMMAND LIST</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">CONFIG GET</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">CONFIG HELP</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">CONFIG RESETSTAT</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">CONFIG REWRITE</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">CONFIG SET</span> | <span class="support supported">Fully supported</span> |  |
@@ -179,10 +200,16 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">FAILOVER</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">FLUSHALL</span> | <span class="support partial">Partially supported</span> | Missing: ASYNC. |
 |  | <span class="command">FLUSHDB</span> | <span class="support partial">Partially supported</span> | Missing: ASYNC. |
+|  | <span class="command">HOTKEYS GET</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">HOTKEYS HELP</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">HOTKEYS RESET</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">HOTKEYS START</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">HOTKEYS STOP</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">INFO</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">LASTSAVE</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">LATENCY DOCTOR</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">LATENCY GRAPH</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">LATENCY HELP</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">LATENCY HISTOGRAM</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">LATENCY HISTORY</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">LATENCY LATEST</span> | <span class="support unsupported">Unsupported</span> |  |
@@ -198,13 +225,16 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">MEMORY PURGE</span> | <span class="support unsupported">Unsupported</span> | Use MEMORY DECOMMIT instead. |
 |  | <span class="command">MEMORY STATS</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">MEMORY USAGE</span> | <span class="support partial">Partially supported</span> | Missing: SAMPLES, which is accepted but ignored. |
+|  | <span class="command">MODULE HELP</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">MODULE LIST</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">MODULE LOAD</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">MODULE LOADEX</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">MODULE UNLOAD</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">MONITOR</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">PSYNC</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">REPLICAOF</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">REPLTAKEOVER</span> | <span class="support dragonfly">Dragonfly-specific</span> |  |
+|  | <span class="command">RESTORE-ASKING</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">ROLE</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">SAVE</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">SHUTDOWN</span> | <span class="support partial">Partially supported</span> | Missing: ABORT. |
@@ -214,8 +244,11 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">SLOWLOG LEN</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">SLOWLOG RESET</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">SWAPDB</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">SYNC</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">TIME</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">TRIMSLOTS</span> | <span class="support unsupported">Unsupported</span> |  |
 | <span class="family">Set</span> | <span class="command">SADD</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">SADDEX</span> | <span class="support dragonfly">Dragonfly-specific</span> |  |
 |  | <span class="command">SCARD</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">SDIFF</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">SDIFFSTORE</span> | <span class="support supported">Fully supported</span> |  |
@@ -281,6 +314,11 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">XINFO</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">XACK</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">XTRIM</span> | <span class="support partial">Partially supported</span> | Missing: ACKED, DELREF, KEEPREF. |
+|  | <span class="command">XLEN</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">XACKDEL</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">XCFGSET</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">XDELEX</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">XIDMPRECORD</span> | <span class="support unsupported">Unsupported</span> |  |
 | <span class="family">String</span> | <span class="command">APPEND</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">DECR</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">DECRBY</span> | <span class="support supported">Fully supported</span> |  |
@@ -296,6 +334,7 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">LCS</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">MGET</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">MSET</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">MSETEX</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">MSETNX</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">PREPEND</span> | <span class="support dragonfly">Dragonfly-specific</span> |  |
 |  | <span class="command">PSETEX</span> | <span class="support supported">Fully supported</span> |  |
@@ -346,6 +385,8 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">JSON.ARRTRIM</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">JSON.CLEAR</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">JSON.DEBUG</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">JSON.DEBUG FIELDS</span> | <span class="support dragonfly">Dragonfly-specific</span> |  |
+|  | <span class="command">JSON.DEBUG HELP</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">JSON.DEBUG MEMORY</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">JSON.DEL</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">JSON.FORGET</span> | <span class="support supported">Fully supported</span> |  |
@@ -379,6 +420,14 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">FT.SYNUPDATE</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">FT.SYNDUMP</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">FT.CONFIG</span> | <span class="support dragonfly">Dragonfly-specific</span> |  |
+|  | <span class="command">FT.CURSOR DEL</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">FT.CURSOR READ</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">FT.DICTADD</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">FT.DICTDEL</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">FT.DICTDUMP</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">FT.EXPLAIN</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">FT.EXPLAINCLI</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">FT.SPELLCHECK</span> | <span class="support unsupported">Unsupported</span> |  |
 | <span class="family">Auto Suggest</span> | <span class="command">TBD</span> | <span class="support unsupported">Unsupported</span> |  |
 | <span class="family">T-Digest</span> | <span class="command">TBD</span> | <span class="support unsupported">Unsupported</span> |  |
 | <span class="family">Time Series</span> | <span class="command">TBD</span> | <span class="support unsupported">Unsupported</span> |  |
@@ -402,6 +451,7 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">CF.MEXISTS</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">CF.RESERVE</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">CF.SCANDUMP</span> | <span class="support unsupported">Unsupported</span> |  |
+| <span class="family">Rate Limiter</span> | <span class="command">CL.THROTTLE</span> | <span class="support dragonfly">Dragonfly-specific</span> |  |
 | <span class="family">Cluster</span> | <span class="command">ASKING</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">CLUSTER</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">CLUSTER ADDSLOTS</span> | <span class="support unsupported">Unsupported</span> |  |
@@ -420,6 +470,7 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">CLUSTER KEYSLOT</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">CLUSTER LINKS</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">CLUSTER MEET</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">CLUSTER MIGRATION</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">CLUSTER MYID</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">CLUSTER MYSHARDID</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">CLUSTER NODES</span> | <span class="support supported">Fully supported</span> |  |
@@ -431,7 +482,9 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">CLUSTER SETSLOT</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">CLUSTER SHARDS</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">CLUSTER SLAVES</span> | <span class="support unsupported">Unsupported</span> |  |
+|  | <span class="command">CLUSTER SLOT-STATS</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">CLUSTER SLOTS</span> | <span class="support supported">Fully supported</span> |  |
+|  | <span class="command">CLUSTER SYNCSLOTS</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">READONLY</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">READWRITE</span> | <span class="support supported">Fully supported</span> |  |
 

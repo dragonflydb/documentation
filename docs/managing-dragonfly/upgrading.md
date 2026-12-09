@@ -172,7 +172,6 @@ With RESP3 only:
 | `FT.*` commands | Arrays | Maps: see [Search](#v22-search) |
 
 v2.2 computes `INCRBYFLOAT` and `HINCRBYFLOAT` with higher precision than v2.1 and returns the result as a string to Lua scripts as well: convert it with `tonumber()` where a script needs a number.
-A v2.2 instance that repeats increments computed by v2.1, as a replica of a v2.1 master or when it replays an AOF log written by v2.1, can end up with a value that differs from the v2.1 one in the last digits.
 
 ### Pub/Sub
 
@@ -218,7 +217,6 @@ With both protocols:
 - With `SORTBY`, a document that `FT.SEARCH` returns in full also includes the sort attribute under its attribute name, for example `price` next to `$` for a JSON document. v2.1 did not add it.
 - `WITHPAYLOADS` adds a payload entry, which is always null, after each document id. v2.1 ignored the option.
 - `FT.AGGREGATE` leaves a field that a document does not have out of the row. v2.1 returned the field with a null value.
-  For a group in which no document has a number in the reduced field, `SUM` and `AVG` return `nan`, `MIN` returns `inf` and `MAX` returns `-inf`, and a division by zero in `APPLY` returns `inf`. v2.1 returned `0` or null.
 - `FT.AGGREGATE` returns `ERR <index>: no such index`, `ERR Invalid field: <field>` or `ERR Wrong access type for field: <field>` for an unknown index, an unknown field or a condition that does not fit the field type, where v2.1 returned an empty result.
   `FT.HYBRID` returns the two field errors for its `SEARCH` query and its `FILTER` expression, where v2.1 treated such a clause as matching no documents.
 - An optional clause that names an unknown field, such as `~@field:value`, returns `ERR Invalid field: <field>`. v2.1 ignored the clause.
