@@ -697,7 +697,9 @@ Hard rules:
   5. Preserve every non-flag piece (intro paragraphs, headings, examples).
   6. Section ordering: keep already-present flags in their current positions.
      Place newly-added flags near related flags (by `group`) when an obvious
-     anchor exists; otherwise at the end of `## Available Flags`.
+     anchor exists; otherwise at the end of `## Available Flags`. The lists
+     and dicts you receive are sorted by name: that order is not the page's.
+     Never put a new section above the first existing one.
   7. Each flag MUST appear EXACTLY ONCE. Do NOT emit "see above" stubs,
      consolidated index sections, or any duplicate `### `--<name>`` headers.
      The output is parsed by counting `### `--name`` occurrences; two for
@@ -897,14 +899,18 @@ def restore_missing_sections(
 
 
 def merge_polish(mech_text: str, polished: str,
-                 editable: set[str]) -> tuple[str, list[str], list[str]]:
+                 editable: set[str]) -> tuple[str, list[str], list[str], list[str]]:
     """Rebuild the page from `mech_text` and take from `polished` only the
     bodies of `editable` sections and the sections it adds; a new section goes
-    after the section that precedes it in `polished`. Everything else keeps the
-    bytes of the mechanical pass. Returns (text, discarded edits, added)."""
+    after the section that precedes it in `polished`. A new section that
+    `polished` puts above every existing one goes to the end of the page, the
+    prompt's default place for a new flag: on the v2.2.0 run the model put
+    `--MAXSEARCHRESULTS`, the first name of its sorted input, above `--port`.
+    Everything else keeps the bytes of the mechanical pass.
+    Returns (text, discarded edits, added, added sections moved to the end)."""
     mech = list(SECTION_RE.finditer(mech_text))
     if not mech:
-        return mech_text, [], []
+        return mech_text, [], [], []
     pol_matches = list(SECTION_RE.finditer(polished))
     pol = {m.group("name"): m.group("body") for m in pol_matches}
     pol_order = [m.group("name") for m in pol_matches]
@@ -913,19 +919,26 @@ def merge_polish(mech_text: str, polished: str,
     discarded: list[str] = []
     for m in mech:
         name, body = m.group("name"), m.group("body")
-        if name in pol and pol[name] != body:
+        # The blank lines after a section depend on what follows it, not on its text.
+        if name in pol and pol[name].rstrip("\n") != body.rstrip("\n"):
             if name in editable:
                 body = pol[name]
             else:
                 discarded.append(name)
         entries.append([name, mech_text[m.start():m.start("body")], body])
     added: list[str] = []
+    moved: list[str] = []
     for i, name in enumerate(pol_order):
         if name in mech_names:
             continue
         placed = {e[0] for e in entries}
         anchor = next((p for p in reversed(pol_order[:i]) if p in placed), None)
-        pos = 0 if anchor is None else next(k for k, e in enumerate(entries) if e[0] == anchor) + 1
+        if anchor is None or anchor in moved:
+            # No existing section precedes it in `polished`.
+            pos = len(entries)
+            moved.append(name)
+        else:
+            pos = next(k for k, e in enumerate(entries) if e[0] == anchor) + 1
         entries.insert(pos, [name, f"### `--{name}`\n", pol[name]])
         added.append(name)
     rewritten = set(added) | {n for n in editable if n in pol}
@@ -939,7 +952,16 @@ def merge_polish(mech_text: str, polished: str,
         elif last and not body.endswith("\n"):
             body += "\n"
         parts.append(header + body)
-    return "".join(parts), discarded, added
+    return "".join(parts), discarded, added, moved
+
+
+def section_place(names: list[str], k: int) -> str:
+    """Where section `k` sits among the page's sections `names`, for the report."""
+    if k == 0:
+        return "first on the page" + (f", before --{names[1]}" if len(names) > 1 else "")
+    if k == len(names) - 1:
+        return f"last on the page, after --{names[k - 1]}"
+    return f"after --{names[k - 1]}, before --{names[k + 1]}"
 
 
 def help_text_changes(sections: dict[str, "FlagSection"], current: dict[str, dict],
@@ -1018,7 +1040,7 @@ def print_report(
     help_updates: list[str] | None = None,
     polish_discarded: list[str] | None = None,
     pending_enum: set[str] | None = None,
-    written: list[tuple[str, str, str]] | None = None,
+    written: list[tuple[str, str, str, str | None]] | None = None,
 ) -> int:
     print("")
     print("Ground truth:")
@@ -1083,11 +1105,14 @@ def print_report(
                   f"{', '.join('--' + n for n in polish_discarded[:10])}"
                   f"{' ...' if len(polish_discarded) > 10 else ''}")
         if written:
-            # Nothing checks the wording: a reworded sentence can say something else.
+            # Nothing checks the wording or the place of a new section: a reworded
+            # sentence can say something else, and the model chooses the neighbours.
             print(f"\n=== Sections written by the LLM ({len(written)}) — compare each with "
-                  f"the server's help text ===")
-            for name, help_text, body in written:
+                  f"the server's help text, check where a new one was placed ===")
+            for name, help_text, body, place in written:
                 print(f"  --{name}")
+                if place:
+                    print(f"    new:  {place}")
                 print(f"    help: {help_text}")
                 lines = [line.strip() for line in body.splitlines() if line.strip()]
                 for k, line in enumerate(lines):
@@ -1219,6 +1244,7 @@ def main() -> int:
     editable = (set(mech.missing_from_doc) | {n for n, _, _ in pending_enum}
                 | {u["flag"] for u in help_updates})
     polish_discarded: list[str] = []
+    polish_moved: list[str] = []
 
     will_run_llm = (
         not args.no_llm
@@ -1320,7 +1346,7 @@ def main() -> int:
                             f"auto-restored {len(restored)} missing section(s) "
                             f"from input: {sorted(set(restored))}"
                         )
-                    polished, polish_discarded, _added = merge_polish(
+                    polished, polish_discarded, _added, polish_moved = merge_polish(
                         mech_text, polished, editable)
                     enum_keep_int = {n: doc for (n, doc, _) in mech.deferred_enum}
                     polish_validation_errors = validate_polish(
@@ -1340,11 +1366,20 @@ def main() -> int:
     if not args.dry_run:
         FLAGS_PAGE.write_text(final_text, encoding="utf-8")
 
-    written: list[tuple[str, str, str]] = []
+    written: list[tuple[str, str, str, str | None]] = []
     if polish_changed_flags:
         final_sections = parse_sections(final_text)
-        written = [(n, all_server_flags.get(n, {}).get("description", ""), final_sections[n].body)
-                   for n in final_sections if n in editable]
+        names = list(final_sections)
+        for k, n in enumerate(names):
+            if n not in editable:
+                continue
+            place = None
+            if n in mech.missing_from_doc:
+                place = section_place(names, k)
+                if n in polish_moved:
+                    place += " (moved: the model put it above the first section)"
+            written.append((n, all_server_flags.get(n, {}).get("description", ""),
+                            final_sections[n].body, place))
 
     return print_report(
         raw_count=len(all_server_flags),

@@ -1171,6 +1171,11 @@ flags which include specified substring in either in the name, description or pa
 
   `default: 200`
 
+### `--MAXSEARCHRESULTS`
+  Maximum number of results from `FT.SEARCH`.
+
+  `default: 1000000`
+
 ### `--search_query_string_bytes`
   Maximum number of bytes in search query string.
 

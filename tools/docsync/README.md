@@ -232,6 +232,12 @@ git diff docs/managing-dragonfly/flags.md
   and turned a conditional switch to the dispatcher into an unconditional one.
   Fix such a section by hand: a later run leaves it alone unless the flag's help
   text changes again.
+- For a new flag the block also says where the section went
+  (`new:  after --port, before --bind`). The model chooses the neighbours, so
+  check that they are related flags, and move the section by hand if they are
+  not: later runs keep every section where it is. A section the model put above
+  the first one is moved to the end of the page and marked `(moved: ...)`; at
+  v2.2.0 it had put `--MAXSEARCHRESULTS` above `--port`.
 - Exit codes:
   - **1:** new flags were not added ("Flags missing from doc, NOT added"), or
     a documented flag has no `default:` line ("Default-fix FAILURES").
@@ -775,7 +781,8 @@ Three-stage pipeline:
      value table to the description body.
    **Deterministic merge:** the page is then rebuilt from the mechanical result,
    taking from the model's output only those sections; a new flag goes after the
-   section that precedes it there. Every other byte, including the intro and the
+   section that precedes it there, or to the end of the page when the model put
+   it above every existing section. Every other byte, including the intro and the
    sections the model reworded anyway, stays as the mechanical pass left it.
    On the v2.1.0 run the model reworded 183 unchanged sections despite the prompt;
    the merge discards exactly those edits.
@@ -784,9 +791,10 @@ Three-stage pipeline:
    fails the LLM output is discarded and the mechanical-only result stays
    on disk. The raw response is saved under `tools/generated/llm_debug/`
    for inspection.
-   The validation does not read the descriptions. The run therefore ends with
-   `=== Sections written by the LLM ===`: each section taken from the model,
-   printed next to the server's help text for review.
+   The validation does not read the descriptions or judge the place of a new
+   section. The run therefore ends with `=== Sections written by the LLM ===`:
+   each section taken from the model, printed next to the server's help text,
+   and for a new flag the sections it was placed between.
 
 Upstream `glog-src/` and `abseil_cpp-src/` flags are filtered out of
 auto-add (but their defaults are still corrected if a human chose to
