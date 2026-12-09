@@ -62,9 +62,9 @@ OK
 dragonfly> SETRANGE mykey 10 "Redis"
 (integer) 15
 
-# Updated string with padding: "Hello\x00\x00\x00\x00Redis"
+# Updated string with padding: "Hello\x00\x00\x00\x00\x00Redis"
 dragonfly> GET mykey
-"Hello\x00\x00\x00\x00Redis"
+"Hello\x00\x00\x00\x00\x00Redis"
 ```
 
 Note that the string is expanded with null bytes to accommodate the value `"Redis"` starting at offset 10, making the final string length 15.

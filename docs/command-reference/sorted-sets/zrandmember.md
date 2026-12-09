@@ -68,7 +68,7 @@ dragonfly> ZRANDMEMBER numbers 3 WITHSCORES
 5) "four"
 6) "4"
 
-# Return nil or an empry array on non-existent keys.
+# Return nil or an empty array on non-existent keys.
 dragonfly> ZRANDMEMBER non-existent
 (nil)
 

@@ -132,11 +132,17 @@ The combined score is computed by the active `COMBINE` method (`RRF` by default,
 
 ## Examples
 
-First, create an index with a TEXT field and a VECTOR field, and add a few documents (each `vec` field holds a binary FLOAT32 vector):
+First, create an index with a TEXT field and a VECTOR field, and add a few documents (each `vec` field holds a binary FLOAT32 vector: `[1.0, 0.0]`, `[0.9, 0.1]`, and `[0.0, 1.0]`):
 
 ``` bash
 dragonfly> FT.CREATE idx ON HASH PREFIX 1 doc: SCHEMA title TEXT vec VECTOR FLAT 6 TYPE FLOAT32 DIM 2 DISTANCE_METRIC L2
 OK
+dragonfly> HSET doc:1 title "red running shoes" vec "\x00\x00\x80?\x00\x00\x00\x00"
+(integer) 2
+dragonfly> HSET doc:2 title "blue running shoes" vec "fff?\xcd\xcc\xcc="
+(integer) 2
+dragonfly> HSET doc:3 title "red dress" vec "\x00\x00\x00\x00\x00\x00\x80?"
+(integer) 2
 ```
 
 <details open>

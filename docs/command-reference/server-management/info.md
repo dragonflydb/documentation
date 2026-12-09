@@ -52,85 +52,152 @@ All the properties are in the form of `field:value` terminated by `\r\n`.
 ``` bash
 dragonfly> INFO
 # Server
-dragonfly_version:df-dev
+redis_version:7.4.0
+dragonfly_version:df-v2.2.0
 redis_mode:standalone
 arch_bits:64
+process_id:6
+run_id:8046a582d33e41c674dfb7bdaf3ee532cfbc1cc0
+os:Linux 7.2.12-orbstack-00394-gbecdd6130068 aarch64
+thread_count:18
 multiplexing_api:iouring
 tcp_port:6379
-uptime_in_seconds:9
+uptime_in_seconds:2
 uptime_in_days:0
+hz:100
+executable:dragonfly
+config_file:
 
 # Clients
 connected_clients:1
+max_clients:64000
 client_read_buffer_bytes:256
 blocked_clients:0
+pipeline_queue_length:1
+send_delay_ms:0
+timeout_disconnects:0
 
 # Memory
-used_memory:67219536
-used_memory_human:64.11MiB
-used_memory_peak:67219536
-comitted_memory:134963200
-used_memory_rss:128823296
-used_memory_rss_human:122.86MiB
-object_used_memory:27
-table_used_memory:66189280
-num_buckets:1720320
-num_entries:1005001
-inline_keys:1005001
-strval_bytes:0
-updateval_amount:0
-listpack_blobs:0
-listpack_bytes:0
+used_memory:5088544
+used_memory_human:4.85MiB
+used_memory_peak:5088544
+used_memory_peak_human:4.85MiB
+fibers_stack_vms:7249904
+fibers_count:111
+used_memory_rss:34234368
+used_memory_rss_human:32.65MiB
+used_memory_peak_rss:34037760
+maxmemory:33999080652
+maxmemory_human:31.66GiB
+used_memory_lua:0
+object_used_memory:16
+type_used_memory_key:16
+table_used_memory:4652928
+prime_capacity:120960
+num_entries:100001
+inline_keys:100000
 small_string_bytes:0
-pipeline_cache_bytes:0
-maxmemory:3169176780
-maxmemory_human:2.95GiB
+pipeline_cache_bytes:640
+dispatch_queue_bytes:0
+pipeline_queue_bytes:320
+dispatch_queue_subscriber_bytes:0
+dispatch_queue_peak_bytes:320
+client_read_buffer_peak_bytes:256
+tls_bytes:131144
+snapshot_serialization_bytes:0
+commands_squashing_replies_bytes:0
+psync_buffer_size:0
+psync_buffer_bytes:0
 cache_mode:store
+maxmemory_policy:noeviction
+replication_streaming_buffer_bytes:0
+replication_full_sync_buffer_bytes:0
 
 # Stats
-total_connections_received:1
-total_commands_processed:2
-instantaneous_ops_per_sec:0
-total_pipelined_commands:0
-total_net_input_bytes:14
-total_net_output_bytes:11249
+total_connections_received:3
+total_handshakes_started:0
+total_handshakes_completed:0
+total_commands_processed:100008
+instantaneous_ops_per_sec:16667
+total_pipelined_commands:8
+pipeline_throttle_total:0
+batch_read_commands_total:0
+batch_write_commands_total:0
+batch_read_commands_bytes:0
+batch_write_commands_bytes:0
+rw_throttle_batches_total:0
+pipelined_latency_usec:5153
+total_net_input_bytes:276
+connection_migrations:0
+connection_recv_provided_calls:0
+total_net_output_bytes:57001
+rdb_save_usec:0
+rdb_save_count:0
+big_value_preemptions:0
+compressed_blobs:0
 instantaneous_input_kbps:-1
 instantaneous_output_kbps:-1
 rejected_connections:-1
 expired_keys:0
 evicted_keys:0
+total_heartbeat_expired_keys:0
+total_heartbeat_expired_bytes:0
+total_heartbeat_expired_calls:181
 hard_evictions:0
 garbage_checked:0
 garbage_collected:0
 bump_ups:0
 stash_unloaded:0
-traverse_ttl_sec:0
+oom_rejections:0
+traverse_ttl_sec:1445
 delete_ttl_sec:0
-keyspace_hits:0
-keyspace_misses:0
-total_reads_processed:1
-total_writes_processed:1850
-async_writes_count:0
-parser_err_count:0
+keyspace_hits:1
+keyspace_misses:1
+keyspace_mutations:100001
+total_reads_processed:9
+total_writes_processed:5259
 defrag_attempt_total:0
 defrag_realloc_total:0
 defrag_task_invocation_total:0
+async_delete_task_invocation_total:0
+borrowed_strings_sent_total:0
+blocked_on_interpreter:0
+lua_interpreter_cnt:0
+lua_blocked_total:0
+lua_interpreter_return:0
+lua_force_gc_calls:0
+lua_gc_freed_memory_total:0
+lua_gc_duration_total_sec:0
+total_journal_omits:0
+total_serialize_skips:0
+tracking_total_keys:0
+tracking_keys_conn_mem:0
+tracking_evicted_keys:0
 
 # Replication
 role:master
 connected_slaves:0
-master_replid:5114684b4a5bc1ab7fa9133c5ac972028c62f576
+master_replid:8046a582d33e41c674dfb7bdaf3ee532cfbc1cc0
+
+# Modules
+module:name=ReJSON,ver=20000,api=1,filters=0,usedby=[search],using=[],options=[handle-io-errors]
+module:name=search,ver=20000,api=1,filters=0,usedby=[],using=[ReJSON],options=[handle-io-errors]
 
 # Keyspace
-db0:keys=1005001,expires=0,avg_ttl=-1
+db0:keys=100001,expires=1,hits=1,misses=1,hit_ratio=50.00,avg_ttl=-1
 
-# CPU
-used_cpu_sys:0.76107
-used_cpu_user:9.353156
+# Cpu
+used_cpu_sys:0.36746
+used_cpu_user:0.148132
 used_cpu_sys_children:0.0
-used_cpu_user_children:0.0
-used_cpu_sys_main_thread:0.32040
-used_cpu_user_main_thread:4.681903
+used_cpu_user_children:0.829
+used_cpu_sys_main_thread:0.1883
+used_cpu_user_main_thread:0.10358
+
+# Cluster
+cluster_enabled:0
+migration_errors_total:0
+total_migrated_keys:0
 
 # Latencystats
 ```
@@ -255,10 +322,11 @@ For each command type, the following line is added:
 
 The **keyspace** section provides statistics on the main dictionary of each
 database.
-The statistics are the number of keys, and the number of keys with an expiration.
+The statistics are the number of keys, the number of keys with an expiration,
+and the number of key lookup hits and misses with the hit ratio in percent.
 
 For each database, the following line is added:
 
-*   `dbXXX`: `keys=XXX,expires=XXX, avg_ttl=XXX`
+*   `dbXXX`: `keys=XXX,expires=XXX,hits=XXX,misses=XXX,hit_ratio=XXX,avg_ttl=XXX`
 
 [hcgcpgp]: http://code.google.com/p/google-perftools/

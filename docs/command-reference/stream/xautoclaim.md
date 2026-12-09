@@ -64,7 +64,7 @@ dragonfly> XREADGROUP GROUP mygroup consumer-1 COUNT 1 STREAMS mystream >
 # Assume 'consumer-1' is unavailable and 'consumer-2' takes over.
 dragonfly> XAUTOCLAIM mystream mygroup consumer-2 5000 0
 1) "0-0" # Next ID to scan from. Note that '0-0' means the entire stream was scanned.
-2) 1) 1) "1736363819856-0"
+2) 1) 1) "1636581234567-0"
       2) 1) "name"
          2) "Alice"
 3) (empty array)

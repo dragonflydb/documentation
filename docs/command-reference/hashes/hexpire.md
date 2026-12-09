@@ -37,13 +37,15 @@ Field(s) will automatically be deleted from the hash key when their TTLs expire.
 
 ```shell
 dragonfly> HEXPIRE no-key 20 FIELDS 2 field1 field2
-(nil)
+1) (integer) -2
+2) (integer) -2
 dragonfly> HSET mykey field1 "hello" field2 "world"
-(integer 2)
+(integer) 2
 dragonfly> HEXPIRE mykey 10 FIELDS 3 field1 field2 field3
 1) (integer) 1
 2) (integer) 1
 3) (integer) -2
+# wait for more than 10 seconds
 dragonfly> HGETALL mykey
 (empty array)
 ```

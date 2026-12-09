@@ -66,30 +66,30 @@ Get all RESP details about the document.
 
 ``` bash
 dragonfly> JSON.RESP item:2
- 1) {
- 2) "name"
- 3) "Wireless earbuds"
- 4) "description"
- 5) "Wireless Bluetooth in-ear headphones"
- 6) "connection"
- 7) 1) {
-    2) "wireless"
-    3) true
-    4) "type"
-    5) "Bluetooth"
- 8) "price"
- 9) "64.989999999999995"
-10) "stock"
-11) (integer) 17
-12) "colors"
-13) 1) [
-    2) "black"
-    3) "white"
-14) "max_level"
-15) 1) [
-    2) (integer) 80
-    3) (integer) 100
-    4) (integer) 120
+1) {
+2) 1) "colors"
+   2) 1) [
+      2) "black"
+      3) "white"
+3) 1) "connection"
+   2) 1) {
+      2) 1) "type"
+         2) "Bluetooth"
+      3) 1) "wireless"
+         2) true
+4) 1) "description"
+   2) "Wireless Bluetooth in-ear headphones"
+5) 1) "max_level"
+   2) 1) [
+      2) (integer) 80
+      3) (integer) 100
+      4) (integer) 120
+6) 1) "name"
+   2) "Wireless earbuds"
+7) 1) "price"
+   2) "64.99"
+8) 1) "stock"
+   2) (integer) 17
 ```
 
 </details>

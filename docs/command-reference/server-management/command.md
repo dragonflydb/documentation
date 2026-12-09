@@ -81,6 +81,7 @@ Command flags are returned as an array. It can contain the following simple stri
 - `loading`: The command is allowed while the database is loading.
 - `noscript`: The command can't be called from [scripts](https://valkey.io/topics/eval-intro/).
 - `readonly`: The command doesn't modify data.
+- `SLOW`: The command doesn't have the `fast` flag.
 - `write`: The command may modify data.
 
 ### First key
@@ -107,10 +108,9 @@ dragonfly> COMMAND
 # ...
 1) MSET
 2) (integer) -3
-3) 1) write
-   2) denyoom
-   3) interleaved-keys
-   4) custom-journal
+3) 1) SLOW
+   2) write
+   3) denyoom
 4) (integer) 1
 5) (integer) -1
 6) (integer) 2
@@ -127,7 +127,6 @@ dragonfly> COMMAND
 2) (integer) -2
 3) 1) readonly
    2) fast
-   3) idempotent
 4) (integer) 1
 5) (integer) -1
 6) (integer) 1

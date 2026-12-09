@@ -39,7 +39,7 @@ is JSONPath to specify. Default is root `$`. Returns `null` for nonexistant path
 
 ## Return
 
-JSON.OBJKEYS returns an array of array replies for each path, an array of the key names in the object as a bulk string reply, or `nil` if the matching JSON value is not an object.
+JSON.OBJKEYS returns an array of array replies for each path, an array of the key names in the object as a bulk string reply, or an empty array if the matching JSON value is not an object.
 For more information about replies, see [Redis serialization protocol specification](https://valkey.io/topics/protocol/).
 
 ## Examples
@@ -48,7 +48,7 @@ For more information about replies, see [Redis serialization protocol specificat
 dragonfly> JSON.SET doc $ '{"a":[3], "nested": {"a": {"b":2, "c": 1}}}'
 OK
 dragonfly> JSON.OBJKEYS doc $..a
-1) (nil)
+1) (empty array)
 2) 1) "b"
    2) "c"
 ```

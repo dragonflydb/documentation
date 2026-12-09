@@ -32,7 +32,7 @@ The reply format matches one entry of the `COMMAND` output:
 
 ## Return
 
-[Array reply](https://valkey.io/topics/protocol/#arrays): a single-element nested array describing the command, or a [null reply](https://valkey.io/topics/protocol/#nulls) if the command does not exist.
+[Array reply](https://valkey.io/topics/protocol/#arrays): a single-element nested array describing the command. If the command does not exist, the element is a [null reply](https://valkey.io/topics/protocol/#nulls).
 
 ## Examples
 
@@ -52,7 +52,7 @@ dragonfly> COMMAND INFO GET
 
 ```shell
 dragonfly> COMMAND INFO UNKNOWN_COMMAND
-(nil)
+1) (nil)
 ```
 
 ## Tips

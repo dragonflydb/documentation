@@ -82,7 +82,7 @@ For user data like URLs, session identifiers, or logs, you may want to extract m
 ```shell
 dragonfly> SET logentry "ErrorCode:404,Page:/about,Message:Not Found,ClientIP:192.168.1.50"
 OK
-dragonfly> GETRANGE logentry 11 24
+dragonfly> GETRANGE logentry 10 24
 "404,Page:/about"
 ```
 

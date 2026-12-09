@@ -33,9 +33,9 @@ The position of the specified member is used as the center of the query.
 ## Examples
 
 ```shell
-dragonfly> GEOADD Greece 11.994038 31.792256 "Thessaloniki"
+dragonfly> GEOADD Greece 22.944419 40.640063 "Thessaloniki"
 (integer) 1
-dragonfly> GEOADD Greece  37.983810 23.727539 "Athens" 39.62069 19.91975 "Corfu"
+dragonfly> GEOADD Greece 23.727539 37.983810 "Athens" 19.91975 39.62069 "Corfu"
 (integer) 2
 dragonfly> GEORADIUSBYMEMBER Greece Thessaloniki 1000 km
 1) "Corfu"
