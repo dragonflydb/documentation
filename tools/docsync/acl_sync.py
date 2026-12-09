@@ -119,7 +119,9 @@ CATEGORY_DESCRIPTIONS = {
     "@read": "Commands that read keys (values or metadata).",
     "@scripting": "Scripting commands.",
     "@set": "Set commands.",
-    "@slow": "Every command that is not in `@fast`.",
+    # Not "every command that is not in `@fast`": a command can be in neither
+    # category. speed_categories_note() names those commands from ACL CAT.
+    "@slow": "Commands that are not in `@fast`.",
     "@sortedset": "Sorted set commands.",
     "@stream": "Stream commands.",
     "@string": "String commands.",
@@ -383,6 +385,31 @@ def verify_live(results: list[PageResult], facts: dict,
 
 # --- ACL categories page ------------------------------------------------------
 
+def speed_categories(acl_categories: dict[str, list[str]]) -> tuple[list[str], list[str]]:
+    """(entries in neither `@fast` nor `@slow`, entries in both), from ACL CAT.
+
+    The server puts a command in `@slow` when it is not in `@fast`, unless the
+    command names its own categories. v2.2.0 gave 13 `FT.*` commands such a
+    list without `@slow`, so the two categories no longer cover every command,
+    and the page says which commands they leave out. An entry in both would
+    make the `@slow` description wrong."""
+    members = {"@" + c.lower().lstrip("@"): set(m) for c, m in acl_categories.items()}
+    fast, slow = members.get("@fast", set()), members.get("@slow", set())
+    entries = set().union(*members.values())
+    return sorted(entries - fast - slow), sorted(fast & slow)
+
+
+def speed_categories_note(acl_categories: dict[str, list[str]]) -> str:
+    """The sentence that ends the `@slow` section; empty when every entry is in
+    `@fast` or `@slow`."""
+    neither, _both = speed_categories(acl_categories)
+    if not neither:
+        return ""
+    verb = "command is" if len(neither) == 1 else "commands are"
+    return (f"{len(neither)} other {verb} in neither `@fast` nor `@slow`: "
+            + ", ".join(f"`{m}`" for m in neither) + ".")
+
+
 def render_categories_block(acl_categories: dict[str, list[str]]) -> tuple[str, list[str]]:
     """(the generated block, categories without a description)."""
     lines = [BLOCK_BEGIN]
@@ -395,7 +422,8 @@ def render_categories_block(acl_categories: dict[str, list[str]]) -> tuple[str, 
             missing.append(name)
             description = ""
         count = f"{len(members)} command{'s' if len(members) != 1 else ''}."
-        lines += ["", f"## `{name}`", "", f"{description} {count}".strip(), "",
+        note = speed_categories_note(acl_categories) if name == "@slow" else ""
+        lines += ["", f"## `{name}`", "", f"{description} {count} {note}".strip(), "",
                   ", ".join(f"`{m}`" for m in members) if members else "No commands."]
     lines += ["", BLOCK_END]
     return "\n".join(lines), missing
@@ -412,11 +440,19 @@ def update_categories_page(facts: dict, page: Path | None = None) -> CategoriesP
     if not BLOCK_RE.search(text):
         out.status, out.reason = "failed", f"{rel} has no acl-categories begin/end markers"
         return out
-    block, missing = render_categories_block(facts["data"].get("acl_categories", {}))
+    acl_categories = facts["data"].get("acl_categories", {})
+    block, missing = render_categories_block(acl_categories)
     if missing:
         out.status = "failed"
         out.reason = (f"no description for {', '.join(missing)}: add it to "
                       f"CATEGORY_DESCRIPTIONS in tools/docsync/acl_sync.py")
+        return out
+    _neither, both = speed_categories(acl_categories)
+    if both:
+        out.status = "failed"
+        out.reason = (f"{', '.join(both)} {'is' if len(both) == 1 else 'are'} in both @fast and "
+                      "@slow, but the page describes @slow as the commands that are not in "
+                      "@fast: update CATEGORY_DESCRIPTIONS in tools/docsync/acl_sync.py")
         return out
     new_text = BLOCK_RE.sub(lambda _: block, text, count=1)
     if new_text == text:

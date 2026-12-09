@@ -497,6 +497,13 @@ spelling `ACL CAT` returns, and `acl_model.command_acl_view` reads both.
 4. **Categories page check** (exit 1, nothing written): the page exists, has
    its markers, and every category has a description in `CATEGORY_DESCRIPTIONS`.
    It runs before the LLM repair, so a run that cannot finish makes no LLM calls.
+   - The descriptions are hand-written, so they must not claim what `ACL CAT`
+     can refute. The `@slow` section therefore ends with a generated sentence
+     that names the entries in neither `@fast` nor `@slow`
+     (`speed_categories`). Up to v2.1.0 there were none; v2.2.0 gave 13 `FT.*`
+     commands only their own categories, and the old description "Every command
+     that is not in `@fast`" became false. An entry in both categories fails
+     the check.
 5. **LLM repair pass** (requires `OPENAI_API_KEY`; skipped by `--no-llm` and
    `--dry-run`) — for pages with no ACL line or several ACL lines. Container
    pages ("This is a container command for ...") carry the command's ACL line on

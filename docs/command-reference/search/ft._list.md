@@ -10,7 +10,7 @@ description: Returns a list of all existing indexes
 
 **Time complexity:** O(1)
 
-**ACL categories:** @ft_search, @slow
+**ACL categories:** @ft_search, @slow, @admin
 
 ## Description
 

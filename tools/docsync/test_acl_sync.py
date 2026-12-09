@@ -332,6 +332,55 @@ class CategoriesPageTests(unittest.TestCase):
         self.assertEqual(out.status, "failed")
         self.assertIn("@newcat", out.reason)
 
+    def slow_section(self, command_acl: dict) -> str:
+        self.page.write_text(f"{acl_sync.BLOCK_BEGIN}\n{acl_sync.BLOCK_END}\n")
+        out = acl_sync.update_categories_page(make_facts(command_acl), self.page)
+        self.assertEqual(out.status, "updated", out.reason)
+        lines = out.new_text.splitlines()
+        return lines[lines.index("## `@slow`") + 2]
+
+    def test_slow_section_names_the_entries_in_neither_speed_category(self) -> None:
+        # v2.2.0: FT.CREATE has only @ft_search, FT.SEARCH only @ft_search and @read.
+        section = self.slow_section({
+            "GET": ["@fast", "@read"],
+            "SET": ["@slow", "@write"],
+            "FT.SEARCH": ["@ft_search", "@read"],
+            "FT.CREATE": ["@ft_search"],
+            "FT.DROPINDEX": ["@ft_search", "@slow", "@write"],
+        })
+        self.assertEqual(
+            section,
+            "Commands that are not in `@fast`. 2 commands. 2 other commands are in neither "
+            "`@fast` nor `@slow`: `FT.CREATE`, `FT.SEARCH`.")
+
+    def test_slow_section_names_a_single_entry_in_neither_speed_category(self) -> None:
+        section = self.slow_section({"GET": ["@fast"], "SET": ["@slow"], "FT.INFO": ["@ft_search"]})
+        self.assertEqual(
+            section,
+            "Commands that are not in `@fast`. 1 command. 1 other command is in neither "
+            "`@fast` nor `@slow`: `FT.INFO`.")
+
+    def test_slow_section_has_no_note_when_every_entry_is_fast_or_slow(self) -> None:
+        # Up to v2.1.0 every entry was in exactly one of the two categories.
+        section = self.slow_section({"GET": ["@fast", "@read"], "SET": ["@slow", "@write"]})
+        self.assertEqual(section, "Commands that are not in `@fast`. 1 command.")
+
+    def test_only_the_slow_section_carries_the_note(self) -> None:
+        self.page.write_text(f"{acl_sync.BLOCK_BEGIN}\n{acl_sync.BLOCK_END}\n")
+        facts = make_facts({"GET": ["@fast"], "SET": ["@slow"], "FT.INFO": ["@ft_search"]})
+        text = acl_sync.update_categories_page(facts, self.page).new_text
+        self.assertEqual(text.count("in neither `@fast` nor `@slow`"), 1)
+        self.assertIn("Fast O(1) commands. They may loop over their arguments, but not over "
+                      "the elements of a key. 1 command.\n", text)
+
+    def test_entry_in_both_speed_categories_fails_the_page(self) -> None:
+        self.page.write_text(f"{acl_sync.BLOCK_BEGIN}\n{acl_sync.BLOCK_END}\n")
+        facts = make_facts({"GET": ["@fast", "@slow"], "SET": ["@slow"]})
+        out = acl_sync.update_categories_page(facts, self.page)
+        self.assertEqual(out.status, "failed")
+        self.assertIsNone(out.new_text)
+        self.assertIn("GET is in both @fast and @slow", out.reason)
+
 
 class MainTests(unittest.TestCase):
     def setUp(self) -> None:

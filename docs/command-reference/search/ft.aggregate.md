@@ -22,7 +22,7 @@ description: Runs a search query and performs aggregate transformations
 
 **Time complexity:** O(N)
 
-**ACL categories:** @ft_search, @slow
+**ACL categories:** @ft_search, @read
 
 ## Description
 
