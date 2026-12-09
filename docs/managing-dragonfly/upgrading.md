@@ -154,6 +154,8 @@ With RESP2 and RESP3:
 | `GEODIST`, and the distances of `GEORADIUS`, `GEORADIUSBYMEMBER` and `GEOSEARCH` with `WITHDIST` | Full precision, such as `"166274.15156960036"` | Four decimal places: `"166274.1516"` |
 | `GEORADIUS`, `GEORADIUSBYMEMBER` and `GEOSEARCH` with `WITHHASH` | The hash as a bulk string, or as a double with RESP3 | The hash as an integer |
 | `INCRBYFLOAT`, `HINCRBYFLOAT` | `"0.30000000000000004"` after `0.1` is added three times | `"0.3"` |
+| `EXPIREAT`, `PEXPIREAT` with a time more than `2^28 - 1` seconds (about 8.5 years) ahead | `ERR expiry is out of range` | `1`. The expiration is capped at `2^28 - 1` seconds, as with `EXPIRE` |
+| `GETEX` with an expiration above the same limit | Null, and no expiration is set | The value. The expiration is capped in the same way |
 | `BF.INFO` with a selector, such as `BF.INFO key CAPACITY` | An integer | An array with one integer, or a map with one entry with RESP3 |
 | `BF.INFO`, `CF.INFO`, `CMS.INFO`, `TOPK.INFO` | Property names as bulk strings | Property names as simple strings |
 
