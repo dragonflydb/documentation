@@ -25,7 +25,7 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">CLIENT GETREDIR</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">CLIENT ID</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">CLIENT INFO</span> | <span class="support supported">Fully supported</span> |  |
-|  | <span class="command">CLIENT KILL</span> | <span class="support partial">Partially supported</span> | Missing: MAXAGE, SKIPME, USER. |
+|  | <span class="command">CLIENT KILL</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">CLIENT LIST</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">CLIENT NO-EVICT</span> | <span class="support unsupported">Unsupported</span> |  |
 |  | <span class="command">CLIENT NO-TOUCH</span> | <span class="support unsupported">Unsupported</span> |  |
@@ -367,7 +367,7 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">FT.ALIASADD</span> | <span class="support supported">Fully supported</span> | See [FT.ALIASADD](./search/ft.aliasadd.md). |
 |  | <span class="command">FT.ALIASUPDATE</span> | <span class="support supported">Fully supported</span> | Creates the alias if missing. See [FT.ALIASUPDATE](./search/ft.aliasupdate.md). |
 |  | <span class="command">FT.ALIASDEL</span> | <span class="support supported">Fully supported</span> | Preserves the target index. See [FT.ALIASDEL](./search/ft.aliasdel.md). |
-|  | <span class="command">FT.SEARCH</span> | <span class="support partial">Partially supported</span> | Missing: EXPANDER, EXPLAINSCORE, FIELDS, FRAGS, GEOFILTER, HIGHLIGHT, INFIELDS, INKEYS, INORDER, LEN, NOSTOPWORDS, PAYLOAD, SLOP, SUMMARIZE, TAGS, TIMEOUT, VERBATIM, WITHPAYLOADS. |
+|  | <span class="command">FT.SEARCH</span> | <span class="support partial">Partially supported</span> | Missing: EXPANDER, EXPLAINSCORE, FIELDS, FRAGS, GEOFILTER, HIGHLIGHT, INFIELDS, INKEYS, INORDER, LEN, NOSTOPWORDS, PAYLOAD, SLOP, SUMMARIZE, TAGS, TIMEOUT, VERBATIM. |
 |  | <span class="command">FT.HYBRID</span> | <span class="support partial">Partially supported</span> | Missing: ADHOC, BATCHES, BATCH_SIZE, COUNT_DISTINCTISH, FIRST_VALUE, NOSORT, OFFSET, POLICY, QUANTILE, RANDOM_SAMPLE, STDDEV, TIMEOUT, TIMESHARING, TIMESTAMP, TOLIST. |
 |  | <span class="command">FT.ALTER</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">FT.DROPINDEX</span> | <span class="support supported">Fully supported</span> |  |
@@ -435,4 +435,4 @@ Dragonfly-specific precision, limits, and other behavioral differences.
 |  | <span class="command">READONLY</span> | <span class="support supported">Fully supported</span> |  |
 |  | <span class="command">READWRITE</span> | <span class="support supported">Fully supported</span> |  |
 
-Verification: Dragonfly v2.1.0; Redis 8.6.4; modules: BF, CF, CMS, FT, JSON, TDIGEST, TOPK, TS.
+Verification: Dragonfly v2.2.0; Redis 8.6.4; modules: BF, CF, CMS, FT, JSON, TDIGEST, TOPK, TS.
