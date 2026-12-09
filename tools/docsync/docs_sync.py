@@ -61,6 +61,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from fnmatch import fnmatch
 from pathlib import Path
+from typing import Iterable
 
 try:
     from .openai_llm import (
@@ -80,10 +81,11 @@ except ImportError:  # Direct execution: python tools/docsync/docs_sync.py
     )
 
 try:
-    from . import acl_model, dfly_refs
+    from . import acl_model, dfly_refs, dfly_registry
 except ImportError:
     import acl_model
     import dfly_refs
+    import dfly_registry
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCS_DIR = REPO_ROOT / "docs"
@@ -503,81 +505,84 @@ def discover_phase(before: str, after: str, also_update: list[str],
 
 # --- Source extraction (for Phase 2) ----------------------------------------
 
-def _find_balanced(text: str, open_pos: int) -> int:
-    open_c = text[open_pos]
-    close_c = {"{": "}", "(": ")"}.get(open_c)
-    if not close_c:
-        return -1
-    depth = 0
-    in_str: str | None = None
-    i = open_pos
-    while i < len(text):
-        c = text[i]
-        if in_str:
-            if c == "\\" and i + 1 < len(text):
-                i += 2
+HANDLER_BODY_MAX_CHARS = 8000
+
+# name -> (file, its text, registration)
+Registrations = dict[str, tuple[Path, str, dfly_registry.Registration]]
+
+
+def command_registrations(src_root: Path) -> Registrations:
+    """Every command of the Dragonfly checkout that names a handler, by its
+    registered name (dfly_registry.py reads the registration). Test files are
+    skipped. An ACL-only entry (`CLIENT KILL`) names no handler: its container
+    command runs it."""
+    found: Registrations = {}
+    src = src_root / "src"
+    for path in sorted(p for pattern in ("*.cc", "*.h") for p in src.rglob(pattern)):
+        if "_test" in path.name:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if "CI{" not in text:
+            continue
+        for reg in dfly_registry.iter_registrations(text):
+            if reg.functions:
+                found.setdefault(acl_model.normalise_name(reg.command), (path, text, reg))
+    return found
+
+
+def handler_names(command: str) -> list[str]:
+    """Registered names whose handler runs `command`, most specific first: the
+    hidden command a subcommand is routed to (XGROUP HELP -> _XGROUP_HELP), a
+    subcommand registered with its own handler (ACL SETUSER), then the first
+    word, whose handler dispatches every other subcommand (CLIENT KILL)."""
+    words = acl_model.normalise_name(command).split(" ")
+    names: list[str] = []
+    if len(words) > 1:
+        pair = " ".join(words[:2])
+        if len(words) == 2 and pair in acl_model.ROUTED_SUBCOMMANDS:
+            names.append(acl_model.ROUTED_SUBCOMMANDS[pair])
+        names.append(pair)
+    names.append(words[0])
+    return names
+
+
+def _handler_source(registrations: Registrations, src_root: Path, command: str) -> dict | None:
+    for name in handler_names(command):
+        if name not in registrations:
+            continue
+        path, text, reg = registrations[name]
+        for function in reg.functions:
+            span = dfly_registry.find_definition(text, function)
+            if not span:
                 continue
-            if c == in_str:
-                in_str = None
-        elif c == '"':
-            in_str = c
-        elif c == open_c:
-            depth += 1
-        elif c == close_c:
-            depth -= 1
-            if depth == 0:
-                return i
-        i += 1
-    return -1
+            body = text[span[0]:span[1]]
+            if len(body) > HANDLER_BODY_MAX_CHARS:
+                body = body[:HANDLER_BODY_MAX_CHARS] + "\n// ... (truncated)\n}"
+            return {
+                "file": str(path.relative_to(src_root)),
+                "registration_line": text[:reg.start].count("\n") + 1,
+                "handler_function": function,
+                "handler_body": body,
+            }
+        # Registered, but the handler is not defined next to its registration.
+        # Do not fall back to the container: its code is another command's.
+        return None
+    return None
 
 
 def find_command_handler_source(src_root: Path, command: str) -> dict | None:
-    """Locate the C++ handler for `command`. Returns
+    """Locate the C++ handler of `command` in the Dragonfly checkout. Returns
     {file, registration_line, handler_function, handler_body} or None."""
-    bare = command.split()[0].upper()
-    grep_pat = rf'CI{{[^}}]*"{re.escape(bare)}"'
-    p = run(["grep", "-rln", "-E", grep_pat, str(src_root / "src"),
-             "--include=*.cc", "--include=*.h"], check=False)
-    files = [Path(line) for line in p.stdout.splitlines() if line]
-    for f in files:
-        try:
-            text = f.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        # find registration: CI{ "BARE", ... }.HFUNC(<func>) — broadly
-        reg_re = re.compile(
-            rf'CI{{[^}}]*"{re.escape(bare)}"[^}}]*}}\s*\.\s*'
-            r'(?:HFUNC|MFUNC|HFUNC2|SetHandler)\s*\(\s*(?P<fn>[A-Za-z_]\w*)',
-            re.DOTALL,
-        )
-        rm = reg_re.search(text)
-        if not rm:
-            continue
-        fn_name = rm.group("fn")
-        candidates = [f"Cmd{fn_name}", fn_name]
-        for cand in candidates:
-            body_re = re.compile(
-                r"(?:^|\n)\s*(?:[A-Za-z_][\w<>:&*]*\s+)+"
-                r"(?:[A-Za-z_]\w*::)?" + re.escape(cand)
-                + r"\s*\([^{};]*?\)\s*(?:const|noexcept)?\s*\{",
-                re.DOTALL,
-            )
-            bm = body_re.search(text)
-            if not bm:
-                continue
-            open_brace = bm.end() - 1
-            close_brace = _find_balanced(text, open_brace)
-            if close_brace > open_brace:
-                body = text[bm.start():close_brace + 1]
-                if len(body) > 8000:
-                    body = body[:8000] + "\n// ... (truncated)\n}"
-                return {
-                    "file": str(f.relative_to(src_root)),
-                    "registration_line": text[:rm.start()].count("\n") + 1,
-                    "handler_function": cand,
-                    "handler_body": body,
-                }
-    return None
+    return _handler_source(command_registrations(src_root), src_root, command)
+
+
+def commands_without_handler_source(src_root: Path, commands: Iterable[str]) -> list[str]:
+    """The `commands` find_command_handler_source() finds no handler for."""
+    registrations = command_registrations(src_root)
+    return sorted(c for c in commands if _handler_source(registrations, src_root, c) is None)
 
 
 # --- MDX safety net (forbid raw <placeholder> JSX-confusable angle brackets) -
@@ -1887,17 +1892,17 @@ def needs_emulated_cluster(handler_info: dict | None, command: str | None) -> bo
     return False
 
 
-def page_acl_categories(rel: str, command: str | None, facts: dict) -> list[str]:
-    """ACL categories the server checks for the command a command-reference
-    page documents, resolved the way acl_sync.py does (acl_model.resolve): the
-    command's own entry, an ACL-only subcommand entry such as `CLIENT|KILL`,
-    or the container's entry. Pages outside docs/command-reference/ get none:
-    an H1 such as "Cluster Mode" would resolve to CLUSTER's categories."""
+def page_command_resolution(rel: str, command: str | None, facts: dict) -> acl_model.Resolution:
+    """How the server resolves the command a command-reference page documents,
+    the way acl_sync.py does (acl_model.resolve): the command's own entry, an
+    ACL-only subcommand entry such as `CLIENT|KILL`, or the container's entry.
+    `categories` is None when the page documents no server command. Pages
+    outside docs/command-reference/ never do: an H1 such as "Cluster Mode" would
+    resolve to CLUSTER."""
     if not command or not rel.startswith("docs/command-reference/"):
-        return []
-    resolution = acl_model.resolve(command, acl_model.command_acl_view(facts),
-                                   acl_model.server_commands(facts))
-    return resolution.categories or []
+        return acl_model.Resolution(None, "none", None)
+    return acl_model.resolve(command, acl_model.command_acl_view(facts),
+                             acl_model.server_commands(facts))
 
 
 def save_debug_markdown(kind: str, rel: str, markdown: str) -> str:
@@ -1943,17 +1948,32 @@ def update_one_file(
         result["status"] = "missing"
         result["error"] = f"file not found: {rel}"
         return result
+
+    page_text = abs_path.read_text(encoding="utf-8")
+    h1 = extract_h1(page_text)
+    command = h1.upper() if h1 else None
+    resolution = page_command_resolution(rel, command, facts)
+    documents_command = resolution.categories is not None
+    handler_info = None
+    if command and (documents_command or not dry_run):
+        handler_info = find_command_handler_source(src, command)
+    if documents_command and handler_info is None:
+        # The LLM would rewrite the page of a server command without seeing the
+        # command's code. A dry run reports it too.
+        result["status"] = "failed"
+        result["error"] = (
+            f"handler source of {command} not found in {src}; the page was not sent to "
+            "OpenAI. Dragonfly registers or defines the command in a way "
+            "tools/docsync/dfly_registry.py does not read"
+        )
+        return result
     if dry_run:
         result["status"] = "skipped"
         result["notes"].append("dry-run: not sent to OpenAI, not written")
         return result
 
-    page_text = abs_path.read_text(encoding="utf-8")
-    h1 = extract_h1(page_text)
-    command = h1.upper() if h1 else None
     facts_entry = facts.get("data", {}).get("commands", {}).get(command)
-    acl_cats = page_acl_categories(rel, command, facts)
-    handler_info = (find_command_handler_source(src, command) if command else None)
+    acl_cats = resolution.categories or []
 
     invocations = extract_redis_invocations(page_text)
     docker_examples: list[dict] = []
@@ -2178,6 +2198,15 @@ def update_phase(plan: dict, after_tag: str, skip_pull: bool, dry_run: bool,
         acl_model.command_acl_view(facts)  # pages read their ACL categories from it
     except acl_model.FactsError as e:
         raise RuntimeError(f"facts for {after_tag}: {e}") from None
+    commands = acl_model.server_commands(facts)
+    if commands:
+        missing = commands_without_handler_source(src, commands)
+        print(f"  handler source: found for {len(commands) - len(missing)} of "
+              f"{len(commands)} server commands")
+        if missing:
+            print(f"  WARNING: no handler source for {', '.join(missing)}; the pages that "
+                  "document them will fail. Dragonfly registers or defines them in a way "
+                  "tools/docsync/dfly_registry.py does not read", file=sys.stderr)
 
     results: list[dict] = []
     entries = []

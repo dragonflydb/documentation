@@ -14,7 +14,9 @@ Order of a run; nothing is written before the last step:
   1. facts shape checks (exit 4 on a violation);
   2. every page is resolved and its new text computed;
   3. live check: ACL DRYRUN on the facts image for every page (exit 3 on any
-     disagreement; skip with --no-verify-live);
+     disagreement; skip with --no-verify-live). The server runs AUTH, HELLO,
+     QUIT and RESET for every user since v2.2.0, so ACL DRYRUN cannot show
+     their categories; the report names them;
   4. LLM repair of pages without a usable ACL line (OPENAI_API_KEY);
   5. pages are written (not with --dry-run).
 
@@ -293,6 +295,17 @@ def classify_dryrun(reply) -> tuple[str, str | None]:
     return "unknown", str(reply)
 
 
+def never_denied(res: PageResult, replies: dict[str, object]) -> bool:
+    """True when the page's command is one the server runs for every user
+    (acl_model.NEVER_DENIED) and every probe user was allowed, the `-@all` one
+    included. v2.2.0 does not check a user's command rules for these commands,
+    so ACL DRYRUN says nothing about their categories. Before v2.2.0 they were
+    checked like any command, and so is any other command a `-@all` user may
+    run: that stays a disagreement."""
+    return (res.key in acl_model.NEVER_DENIED and bool(replies)
+            and all(classify_dryrun(reply)[0] == "allowed" for reply in replies.values()))
+
+
 def check_page_live(res: PageResult, replies: dict[str, object]) -> list[str]:
     """Compare one page's resolution with ACL DRYRUN replies of the probe users:
     'cat:<@c>' per category, plus 'all' (+@all) and 'none' (-@all)."""
@@ -303,6 +316,8 @@ def check_page_live(res: PageResult, replies: dict[str, object]) -> list[str]:
     if not res.expected:
         if any(kind != "error" for kind, _ in kinds.values()):
             return ["the server accepts this command, but acl_sync resolves it as not a server command"]
+        return []
+    if never_denied(res, replies):
         return []
     problems: list[str] = []
     if kinds["all"][0] != "allowed":
@@ -320,9 +335,11 @@ def check_page_live(res: PageResult, replies: dict[str, object]) -> list[str]:
     return problems
 
 
-def verify_live(results: list[PageResult], facts: dict, image_ref: str) -> tuple[int, list[str]]:
+def verify_live(results: list[PageResult], facts: dict,
+                image_ref: str) -> tuple[int, list[str], list[str]]:
     """Run ACL DRYRUN for every page H1 on the facts image. Returns (pages
-    checked, problems). Raises RuntimeError when the check cannot run."""
+    checked, problems, commands the server allowed for every probe user: see
+    never_denied). Raises RuntimeError when the check cannot run."""
     try:
         from . import dfly_facts
     except ImportError:
@@ -335,6 +352,7 @@ def verify_live(results: list[PageResult], facts: dict, image_ref: str) -> tuple
                            f"from {dfly_refs.short(facts_commit)}; the live check needs the same commit")
     name = f"acl-sync-verify-{os.getpid()}"
     problems: list[str] = []
+    unchecked: set[str] = set()
     checked = 0
     ip = dfly_facts.docker_run_dragonfly(image_ref, name)
     try:
@@ -354,11 +372,13 @@ def verify_live(results: list[PageResult], facts: dict, image_ref: str) -> tuple
                 pipe.execute_command("ACL", "DRYRUN", user, *argv)
             replies = dict(zip(users, pipe.execute(raise_on_error=False)))
             checked += 1
+            if never_denied(res, replies):
+                unchecked.add(res.key)
             for problem in check_page_live(res, replies):
                 problems.append(f"{res.path.relative_to(REPO_ROOT)} ({res.command}): {problem}")
     finally:
         dfly_facts.docker_rm(name)
-    return checked, problems
+    return checked, problems, sorted(unchecked)
 
 
 # --- ACL categories page ------------------------------------------------------
@@ -712,7 +732,7 @@ def run(args: argparse.Namespace) -> int:
             return EXIT_LIVE
         print(f"  live check: ACL DRYRUN on {image_ref}...", flush=True)
         try:
-            checked, live_problems = verify_live(results, facts, image_ref)
+            checked, live_problems, unchecked = verify_live(results, facts, image_ref)
         except RuntimeError as e:
             print(f"ERROR: live check could not run: {e}; nothing was written", file=sys.stderr)
             return EXIT_LIVE
@@ -723,6 +743,9 @@ def run(args: argparse.Namespace) -> int:
                 print(f"  {p}", file=sys.stderr)
             return EXIT_LIVE
         live = f"passed ({checked} pages agree with ACL DRYRUN on {image_ref})"
+        if unchecked:
+            live += (f"; the server runs {', '.join(unchecked)} for every user, so their "
+                     "categories come from ACL CAT alone")
 
     # The categories page depends only on the facts. Check it before the LLM
     # repair, and write nothing when it cannot be generated.

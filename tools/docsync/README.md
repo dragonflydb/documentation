@@ -16,13 +16,16 @@ tools/docsync/
 ├── docs_sync.py                # update doc pages from a tag-to-tag source diff
 ├── openai_llm.py               # shared Responses API + Structured Outputs adapter
 ├── test_compat_sync.py         # offline source-checkout regression tests
+├── test_docs_sync.py           # offline example-harness / validation / handler-lookup tests
 ├── test_dfly_refs.py           # offline tag/commit consistency tests
+├── test_dfly_registry.py       # offline command-registration / C++ definition parser tests
 ├── test_acl_sync.py            # offline subcommand/container/dry-run tests
 ├── test_flags_sync.py          # offline C++ flag parser / dry-run tests
 ├── test_openai_llm.py          # offline adapter/schema/routing tests
 ├── acl_model.py                # helper — which ACL entry the server checks for a command
 ├── dfly_facts.py               # helper — Docker → JSON ground truth
 ├── dfly_refs.py                # helper — pins a tag to one commit (source/image/facts)
+├── dfly_registry.py            # helper — command registrations and their handlers in the C++ source
 ├── build_prerelease_image.sh   # builds the image for a draft (unpublished) release
 └── requirements.txt
 ```
@@ -179,7 +182,9 @@ git diff docs/command-reference docs/managing-dragonfly/acl-categories.md
     `acl_model.py`, never the pages by hand;
   - **live check** (exit 3): `ACL DRYRUN` on a container from the facts image must
     allow each page's command for exactly the categories acl_sync resolved, and
-    name the same governing entry. `--no-verify-live` skips it;
+    name the same governing entry. `--no-verify-live` skips it. Since v2.2.0 the
+    server runs `AUTH`, `HELLO`, `QUIT` and `RESET` for every user, so the
+    `Live check:` line names them: their categories come from `ACL CAT` alone;
   - **categories page** (exit 1): `docs/managing-dragonfly/acl-categories.md`
     exists, has its markers, and every category has a description.
 - Check the `Updated` list (each line is tagged `[own]`, `[acl-only CLIENT KILL]`,
@@ -245,6 +250,11 @@ git diff docs/command-reference/compatibility.md
   - `unresolved-command`.
 - `--write-table` writes the page only for a full run: no `--filter`, no
   `--limit`.
+- A run that ends with `ERROR: handler source not found for N registered
+  command(s)` exits 2 and never writes the page: Dragonfly registers or defines
+  those commands in a way `dfly_registry.py` does not read. Their rows keep the
+  curated text and are listed as `unresolved-implementation` in `tasks.json`.
+  Fix `dfly_registry.py` and re-run; do not edit the rows by hand.
 - Commit.
 
 ### 6. Page content: `docs_sync.py`
@@ -257,7 +267,11 @@ git diff docs/
 ```
 
 1. **`--dry-run`** checks the tags, the image and the facts. It makes no
-   OpenAI call and writes no pages, plan or results.
+   OpenAI call and writes no pages, plan or results. It must print
+   `handler source: found for N of N server commands`. A lower first number
+   comes with a `WARNING` that names the commands whose C++ handler was not
+   found; their pages would fail in the update run. Fix `dfly_registry.py`
+   before going on.
 2. **`--discover-only`** makes one LLM call and prints
    `plan saved: tools/generated/update_plans/plan_<ts>.json`.
    - Review that plan and delete the entries you do not want.
@@ -420,8 +434,8 @@ whose H1 is a server command, and the command lists of
 **Which categories a page shows.** The categories of the entry Dragonfly checks
 when a client sends the page's H1 as a command (`acl_model.resolve`, which follows
 `CommandRegistry::FindExtended` and `CommandId::AclTarget`; verified against
-`ACL DRYRUN` on every page of a live v2.1.0 server). Only the first two words of
-the H1 count; further words are arguments.
+`ACL DRYRUN` on every page of live v2.1.0 and v2.2.0 servers). Only the first
+two words of the H1 count; further words are arguments.
 
 - **own:** the H1 is an entry of its own: a command listed by `COMMAND`, a hidden
   command (`DFLYCLUSTER`), or an ACL subcommand (`ACL SETUSER` is registered as a
@@ -469,6 +483,17 @@ spelling `ACL CAT` returns, and `acl_model.command_acl_view` reads both.
    arguments: `XGROUP HELP <arg>` would not be routed) must allow exactly the
    resolved categories, and the `-@all` user's denial must name the resolved
    entry. A page resolved as "not a server command" must be unknown to the server.
+   - **Commands the server never denies** (`acl_model.NEVER_DENIED`: `AUTH`,
+     `HELLO`, `QUIT`, `RESET`). Since v2.2.0 a connection runs them before it is
+     authenticated, so the server does not check a user's command rules for them
+     (`IsCommandAllowed` in `src/server/acl/validator.cc`) and `ACL DRYRUN`
+     allows them for every user, the `-@all` one included. The check accepts
+     exactly that reply for these four commands, and the `Live check:` line
+     names them: their categories are the ones `ACL CAT` lists and are not
+     confirmed by `ACL DRYRUN`. On an older server they are denied like any
+     command and checked by category. Any other command that a `-@all` user may
+     run is still a disagreement (exit 3): add a command to `NEVER_DENIED` only
+     after reading the server source.
 4. **Categories page check** (exit 1, nothing written): the page exists, has
    its markers, and every category has a description in `CATEGORY_DESCRIPTIONS`.
    It runs before the LLM repair, so a run that cannot finish makes no LLM calls.
@@ -582,6 +607,38 @@ tokens (`~`, `=`) are skipped. A corrupted curated row name found in **neither**
 source keeps its curated label and is flagged (`unresolved-command`), never
 guessed.
 
+**Registrations and handlers — `dfly_registry.py`** (shared with
+`docs_sync.py`). A command is registered as `CI{"NAME", ...}` followed by a
+chain of calls, and one of the calls names the handler:
+
+- `.HFUNC(Get)`, `.MFUNC(Eval)`, `.SetHandler(&Fn)`, `.SetAsyncHandler(CmdFn)`,
+  in any position of the chain. Since v2.2.0 the search commands put another
+  call first: `.SetAclCategories(kSearch).HFUNC(FtCreate)`.
+- `HFUNC`/`MFUNC` are macros each file defines for itself, and the definition
+  says which function the argument stands for: `SetHandler(&Cmd##x)` gives
+  `CmdGet`, `SetHandler(&GenericFamily::x)` gives `GenericFamily::Rename`,
+  `SetHandler(HandlerFunc(this, &ServerFamily::x))` gives `ServerFamily::Client`.
+  The definition in force is the last one above the registration. A file without
+  a readable definition gets both spellings (`CmdGet`, then `Get`).
+- An entry without a handler call is an ACL-only subcommand (`CLIENT KILL`); its
+  container command runs it. `compat_sync.py` does not count entries marked
+  `CO::HIDDEN` as registered commands.
+- A function definition must start its line with a return type. So a call in
+  `if (!tracker.Wait(timeout)) {`, a lambda, a comment or an initializer list is
+  not taken for the body of `Wait`.
+
+**A registration the reader cannot follow stops the write.** When a command is
+registered but no implementation text is found for it (a new handler call, or a
+definition shape the reader does not know), no option can be checked. The row
+then keeps its curated text, the command is listed as an
+`unresolved-implementation` task, the run prints `ERROR: handler source not
+found for N registered command(s)` and exits 2, and `--write-table` does not
+write the page. The fix belongs in `dfly_registry.py`, never in the table. This
+rule exists because the v2.2.0 chain above hid the handlers of 13 `FT.*`
+commands from the previous reader, which then found no option missing: the run
+exited 0 with `FT.CREATE`, `FT.SEARCH`, `FT.HYBRID` and `FT.AGGREGATE` turned
+`Fully supported`.
+
 **Redis modules are mandatory.** Core Redis has no module command surfaces, so
 the tool reads the exact module versions from the Redis image's `MODULE LIST`
 (drift-proof; falls back to pinned defaults when Docker is unavailable) and loads
@@ -612,8 +669,9 @@ Artifacts under `tools/generated/compatibility/<ts>/`:
 - `assessments.json` — per-row status, `Missing:` details, and source evidence.
 - `tasks.json` — `status-change-applied` (every label change vs the curated
   table, with evidence), `missing-row` (commands absent from the table),
-  `unresolved-command` (a name in neither source — verify by hand), and
-  `placeholder-row`.
+  `unresolved-command` (a name in neither source — verify by hand),
+  `unresolved-implementation` (a registered command whose handler source was
+  not found; the run exits 2), and `placeholder-row`.
 - `unsupported_commands.{json,md}` — convenience list of unsupported commands.
 - `draft_table.md` — the recomputed table, byte-identical to what
   `--write-table` writes.
@@ -756,6 +814,23 @@ driven by one command:
      and the `COMMAND` data captured by `dfly_facts.py`. Pages under
      `docs/command-reference/` also get the ACL categories the server checks
      for the command (`acl_model.resolve`), as information only.
+   - **Handler lookup** (`dfly_registry.py`, the reader `compat_sync.py` uses;
+     see its section for the registration forms). The handler is the one of the
+     most specific registration: the hidden command a subcommand is routed to
+     (`XGROUP HELP` → `_XGROUP_HELP`), then the two-word name (`ACL SETUSER` →
+     `AclFamily::SetUser`), then the first word, whose handler dispatches the
+     other subcommands (`CLIENT KILL` → `ServerFamily::Client`). The function
+     is the one the file's `HFUNC`/`MFUNC` definition names (`RENAME` →
+     `GenericFamily::Rename`, not `Renamer::Rename` of the same file). A body
+     over 8000 characters is truncated.
+   - A page under `docs/command-reference/` whose H1 the server resolves to a
+     command, but whose handler source is not found, is marked `failed` and is
+     **not sent to OpenAI**, also with `--dry-run`: the model would rewrite the
+     page without seeing the command's code. Before the first page the run
+     prints `handler source: found for N of M server commands` and a `WARNING`
+     that names the missing ones. The previous lookup returned nothing for 29
+     of the 328 commands at v2.1.0 and for 42 at v2.2.0, without a message, and
+     their pages were updated from the `COMMAND` data alone.
    - Boot a Dragonfly container at `--after` (with `--cluster_mode=emulated`
      for cluster-family commands). The image is pulled once per run, unless
      `--skip-pull` is given, and checked against the source and facts

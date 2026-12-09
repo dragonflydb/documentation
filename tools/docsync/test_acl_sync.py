@@ -236,7 +236,8 @@ class LlmValidatorTests(unittest.TestCase):
 
 class LiveCheckTests(unittest.TestCase):
     def result(self, kind: str, key: str | None, expected: list[str]) -> acl_sync.PageResult:
-        return acl_sync.PageResult(path=Path("x.md"), command="CLIENT KILL", kind=kind, key=key, expected=expected)
+        return acl_sync.PageResult(path=Path("x.md"), command=key or "CLIENT KILL", kind=kind,
+                                   key=key, expected=expected)
 
     @staticmethod
     def replies(allowed: set[str], entry: str) -> dict:
@@ -265,6 +266,44 @@ class LiveCheckTests(unittest.TestCase):
         self.assertTrue(acl_sync.check_page_live(res, self.replies({"@slow"}, "CLIENT KILL")))
         errors = {k: RuntimeError("Command 'X' not found") for k in self.replies(set(), "X")}
         self.assertEqual(acl_sync.check_page_live(res, errors), [])
+
+    def test_commands_run_before_authentication_are_never_denied(self) -> None:
+        # v2.2.0: a -@all user and every one-category user may run them.
+        everyone = {user: "OK" for user in self.replies(set(), "AUTH")}
+        for command in sorted(acl_model.NEVER_DENIED):
+            with self.subTest(command=command):
+                res = self.result("own", command, ["@connection", "@fast"])
+                self.assertTrue(acl_sync.never_denied(res, everyone))
+                self.assertEqual(acl_sync.check_page_live(res, everyone), [])
+        self.assertEqual(acl_model.NEVER_DENIED, {"AUTH", "HELLO", "QUIT", "RESET"})
+
+    def test_before_v2_2_0_the_same_commands_are_checked_by_category(self) -> None:
+        res = self.result("own", "AUTH", ["@connection", "@slow"])
+        agreeing = self.replies({"@connection", "@slow"}, "AUTH")
+        self.assertFalse(acl_sync.never_denied(res, agreeing))
+        self.assertEqual(acl_sync.check_page_live(res, agreeing), [])
+        stale = self.result("own", "AUTH", ["@connection", "@fast"])
+        self.assertEqual(
+            acl_sync.check_page_live(stale, agreeing),
+            ["the server allows it for @connection, @slow, acl_sync expects @connection, @fast"],
+        )
+
+    def test_any_other_command_allowed_for_everyone_is_a_disagreement(self) -> None:
+        everyone = {user: "OK" for user in self.replies(set(), "PING")}
+        res = self.result("own", "PING", ["@connection", "@fast"])
+        self.assertFalse(acl_sync.never_denied(res, everyone))
+        problems = acl_sync.check_page_live(res, everyone)
+        self.assertIn("a -@all user is not denied: None", problems)
+        self.assertEqual(len(problems), 2)
+
+    def test_never_denied_command_that_some_user_cannot_run_is_checked(self) -> None:
+        # Allowed without any rule, yet denied to a category user: not the
+        # v2.2.0 behaviour, so the usual checks apply and fail.
+        replies = self.replies({"@admin", "@connection", "@slow"}, "HELLO")
+        replies["none"] = "OK"
+        res = self.result("own", "HELLO", ["@connection", "@fast"])
+        self.assertFalse(acl_sync.never_denied(res, replies))
+        self.assertIn("a -@all user is not denied: None", acl_sync.check_page_live(res, replies))
 
 
 class CategoriesPageTests(unittest.TestCase):
@@ -355,11 +394,23 @@ class MainTests(unittest.TestCase):
         self.assertEqual(self.setuser.read_text(), page("ACL SETUSER", "**ACL categories:** @slow\n"))
 
     def test_live_check_failure_writes_nothing(self) -> None:
-        with patch.object(acl_sync, "verify_live", return_value=(1, ["acl/setuser.md: disagreement"])):
+        with patch.object(acl_sync, "verify_live",
+                          return_value=(1, ["acl/setuser.md: disagreement"], [])):
             code, _, err = self.run_main(make_facts(), "--no-llm", "--image", "img:v2.1.0")
         self.assertEqual(code, acl_sync.EXIT_LIVE)
         self.assertIn("nothing was written", err)
         self.assertEqual(self.setuser.read_text(), page("ACL SETUSER", "**ACL categories:** @slow\n"))
+
+    def test_report_names_the_commands_the_server_never_denies(self) -> None:
+        with patch.object(acl_sync, "verify_live", return_value=(1, [], ["AUTH", "HELLO"])):
+            code, out, _ = self.run_main(make_facts(), "--no-llm", "--image", "img:v2.2.0")
+        self.assertEqual(code, acl_sync.EXIT_OK, out)
+        self.assertIn("Live check:    passed (1 pages agree with ACL DRYRUN on img:v2.2.0); the "
+                      "server runs AUTH, HELLO for every user, so their categories come from "
+                      "ACL CAT alone", out)
+        with patch.object(acl_sync, "verify_live", return_value=(1, [], [])):
+            _, out, _ = self.run_main(make_facts(), "--no-llm", "--dry-run", "--image", "img:v2.1.0")
+        self.assertIn("Live check:    passed (1 pages agree with ACL DRYRUN on img:v2.1.0)\n", out)
 
 
 if __name__ == "__main__":

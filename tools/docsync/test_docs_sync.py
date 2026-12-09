@@ -3,8 +3,9 @@ from __future__ import annotations
 import io
 import subprocess
 import tempfile
+import textwrap
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -644,16 +645,20 @@ class AclCategoriesTests(unittest.TestCase):
         for (rel, command), expected in cases.items():
             with self.subTest(command=command):
                 self.assertIsNone(V2_1_FACTS["data"]["command_acl"].get(command))
-                self.assertEqual(docs_sync.page_acl_categories(rel, command, V2_1_FACTS),
-                                 expected)
+                self.assertEqual(
+                    docs_sync.page_command_resolution(rel, command, V2_1_FACTS).categories,
+                    expected)
 
-    def test_pages_outside_the_command_reference_get_no_categories(self) -> None:
-        self.assertEqual(docs_sync.page_acl_categories(
-            "docs/managing-dragonfly/cluster-mode.md", "CLUSTER MODE", V2_1_FACTS), [])
-        self.assertEqual(docs_sync.page_acl_categories(
-            "docs/command-reference/acl/setuser.md", None, V2_1_FACTS), [])
-        self.assertEqual(docs_sync.page_acl_categories(
-            "docs/command-reference/x.md", "NOSUCH", V2_1_FACTS), [])
+    def test_pages_that_document_no_server_command_get_no_categories(self) -> None:
+        cases = [
+            ("docs/managing-dragonfly/cluster-mode.md", "CLUSTER MODE"),
+            ("docs/command-reference/acl/setuser.md", None),
+            ("docs/command-reference/x.md", "NOSUCH"),
+        ]
+        for rel, command in cases:
+            with self.subTest(rel=rel, command=command):
+                self.assertIsNone(
+                    docs_sync.page_command_resolution(rel, command, V2_1_FACTS).categories)
 
 
 class DockerTimeoutTests(unittest.TestCase):
@@ -720,9 +725,14 @@ class FakeClient:
 
 
 class UpdateOneFileTests(unittest.TestCase):
+    HANDLER = {"file": "src/server/acl/acl_family.cc", "registration_line": 976,
+               "handler_function": "AclFamily::SetUser",
+               "handler_body": "void AclFamily::SetUser(CmdArgParser parser) {\n}"}
+
     def run_update(self, page: str, llm_markdown: str, session: FakeDockerSession,
                    rel: str = "docs/command-reference/acl/setuser.md",
-                   boot=None, kill=None):
+                   boot=None, kill=None, handler: dict | None = HANDLER,
+                   dry_run: bool = False):
         prompts: list[str] = []
 
         def fake_llm(_client, _system, user_text, *_args):
@@ -743,14 +753,14 @@ class UpdateOneFileTests(unittest.TestCase):
                     kill_docker=kill or (lambda _s: None),
                     create_client=FakeClient,
                     call_llm_streaming=fake_llm,
-                    find_command_handler_source=lambda *_a: None,
+                    find_command_handler_source=lambda *_a: handler,
                     pick_sibling_style_reference=lambda _rel: None,
                 ),
                 patch.dict(docs_sync.os.environ, {"OPENAI_API_KEY": "test"}),
                 redirect_stdout(io.StringIO()),
             ):
                 result = docs_sync.update_one_file({"path": rel}, "v2.1.0", V2_1_FACTS,
-                                                   root, dry_run=False)
+                                                   root, dry_run=dry_run)
             written = path.read_text()
             debug = sorted((root / "llm_debug").glob("*.md")) if (root / "llm_debug").exists() else []
         return result, written, prompts, debug
@@ -767,6 +777,56 @@ dragonfly> GET key
 (nil)
 ```
 """
+
+    def test_handler_source_is_shown_to_the_llm(self) -> None:
+        llm = self.PAGE.replace("Padding text", "Changed padding text")
+        result, _written, prompts, _debug = self.run_update(self.PAGE, llm, FakeDockerSession())
+
+        self.assertEqual(result["status"], "updated")
+        handler = prompts[0].split("=== source_handler")[1].split("=== ")[0]
+        self.assertIn("file: src/server/acl/acl_family.cc", handler)
+        self.assertIn("function: AclFamily::SetUser", handler)
+        self.assertIn("void AclFamily::SetUser(CmdArgParser parser) {", handler)
+
+    def test_command_page_without_handler_source_is_not_sent_to_the_llm(self) -> None:
+        # v2.2.0 changed how FT.* are registered; their handlers were not found
+        # and the pages were updated without the command's code.
+        booted: list[str] = []
+        for dry_run in (False, True):
+            with self.subTest(dry_run=dry_run):
+                result, written, prompts, _debug = self.run_update(
+                    self.PAGE, self.PAGE.replace("Padding", "Changed"), FakeDockerSession(),
+                    boot=lambda *_a, **_k: booted.append("boot"), handler=None, dry_run=dry_run)
+
+                self.assertEqual(result["status"], "failed")
+                self.assertIn("handler source of ACL SETUSER not found", result["error"])
+                self.assertIn("tools/docsync/dfly_registry.py", result["error"])
+                self.assertEqual(prompts, [])
+                self.assertEqual(booted, [])
+                self.assertEqual(written, self.PAGE)
+
+    def test_page_that_documents_no_server_command_needs_no_handler(self) -> None:
+        page = PAGE_HEAD.format(title="Cluster Mode") + (
+            "## Usage\n\nPadding text that keeps the page well above the structural "
+            "length checks of the validator.\n")
+        llm = page.replace("Padding text", "Changed padding text")
+
+        result, written, prompts, _debug = self.run_update(
+            page, llm, FakeDockerSession(), rel="docs/managing-dragonfly/cluster-mode.md",
+            handler=None)
+
+        self.assertEqual(result["status"], "updated")
+        self.assertNotIn("=== source_handler", prompts[0])
+        self.assertEqual(written, llm)
+
+    def test_dry_run_of_a_command_page_with_a_handler_is_skipped(self) -> None:
+        result, written, prompts, _debug = self.run_update(
+            self.PAGE, self.PAGE, FakeDockerSession(),
+            boot=lambda *_a, **_k: self.fail("must not boot"), dry_run=True)
+
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(prompts, [])
+        self.assertEqual(written, self.PAGE)
 
     def test_block_that_does_not_complete_fails_the_page(self) -> None:
         llm = self.PAGE.replace("(nil)\n```", "(nil)\ndragonfly> BLPOP empty 0\n(nil)\n```")
@@ -889,6 +949,230 @@ dragonfly> GET key
         self.assertTrue(any("`$ redis-cli` lines as written" in note for note in result["notes"]))
         self.assertEqual(written, llm)
         self.assertEqual(session.calls, [])
+
+
+class HandlerSourceTests(unittest.TestCase):
+    """find_command_handler_source on a source tree shaped like Dragonfly's."""
+
+    SOURCES = {
+        "src/server/string_family.cc": """
+            void CmdGet(CmdArgParser parser, CommandContext* cmd_cntx) {
+              auto key = parser.Next();
+            }
+
+            void CmdSet(CmdArgParser parser, CommandContext* cmd_cntx) {
+              // {filler}
+            }
+
+            #define HFUNC(x) SetHandler(&Cmd##x)
+
+            void RegisterStringFamily(CommandRegistry* registry) {
+              *registry
+                  << CI{"GET", CO::READONLY | CO::FAST, 2, 1, 1}.SetAsyncHandler(CmdGet)
+                  << CI{"SET", CO::JOURNALED | CO::DENYOOM, -3, 1, 1}.HFUNC(Set);
+            }
+        """,
+        "src/server/bitops_family.cc": """
+            void BitPos(CmdArgParser parser, CommandContext* cmd_cntx) {
+              char open = '{';
+            }
+
+            void BitOpsFamily::Register(CommandRegistry* registry) {
+              *registry << CI{"BITPOS", CO::CommandOpt::READONLY, -3, 1, 1}.SetHandler(&BitPos);
+            }
+        """,
+        "src/server/generic_family.cc": """
+            ErrorReply Renamer::Rename(bool destination_should_not_exist) {
+              return FetchData();
+            }
+
+            void GenericFamily::Rename(CmdArgParser parser, CommandContext* cmd_cntx) {
+              cmd_cntx->SendError(RenameGeneric(parser));
+            }
+
+            #define HFUNC(x) SetHandler(&GenericFamily::x)
+
+            void GenericFamily::Register(CommandRegistry* registry) {
+              *registry << CI{"RENAME", CO::JOURNALED, 3, 1, 2}.HFUNC(Rename)
+                        << CI{"LOST", CO::FAST, 1, 0, 0}.HFUNC(DefinedElsewhere)
+                        << CI{"NEWFORM", CO::FAST, 1, 0, 0}.SetCoroutine(&NewForm);
+            }
+        """,
+        "src/server/search/search_family.cc": """
+            void CmdFtCreate(CmdArgParser parser, CommandContext* cmd_cntx) {
+              ParseCreateParams(&parser);
+            }
+
+            #define HFUNC(x) SetHandler(&Cmd##x)
+
+            void SearchFamily::Register(CommandRegistry* registry) {
+              *registry
+                  << CI{"FT.CREATE", kChangeMask, -2, 0, 0}.SetAclCategories(kSearch).HFUNC(FtCreate);
+            }
+        """,
+        "src/server/acl/acl_family.cc": """
+            void AclFamily::Acl(CmdArgParser parser, CommandContext* cmd_cntx) {
+              cmd_cntx->SendError("Wrong number of arguments for acl command");
+            }
+
+            void AclFamily::SetUser(CmdArgParser parser, CommandContext* cmd_cntx) {
+              auto username = parser.Next();
+            }
+
+            #define HFUNC(x) SetHandler(HandlerFunc(this, &AclFamily::x))
+
+            void AclFamily::Register(CommandRegistry* registry) {
+              *registry << CI{"ACL", CO::NOSCRIPT, 0, 0, 0, acl::kAcl}.HFUNC(Acl)
+                        << CI{"ACL SETUSER", CO::ADMIN, -3, 0, 0, acl::kSetUser}.HFUNC(SetUser);
+            }
+        """,
+        "src/server/server_family.cc": """
+            void ServerFamily::Client(CmdArgParser parser, CommandContext* cmd_cntx) {
+              if (sub_cmd == "KILL") return ClientKill(parser, cmd_cntx);
+            }
+
+            #define HFUNC(x) SetHandler(HandlerFunc(this, &ServerFamily::x))
+
+            void ServerFamily::Register(CommandRegistry* registry) {
+              *registry << CI{"CLIENT", CO::NOSCRIPT, -2, 0, 0, acl::kClient}.HFUNC(Client)
+                        << CI{"CLIENT KILL", CO::HIDDEN, -1, 0, 0, acl::kClientAdmin};
+            }
+        """,
+        "src/server/stream_family.cc": """
+            void CmdXGroup(CmdArgParser parser, CommandContext* cmd_cntx) {
+              parser.MapNext("CREATE", &XGroupCreate);
+            }
+
+            void XGroupHelp(CmdArgParser parser, CommandContext* cmd_cntx) {
+              SendHelp(cmd_cntx);
+            }
+
+            #define HFUNC(x) SetHandler(&Cmd##x)
+
+            void StreamFamily::Register(CommandRegistry* registry) {
+              *registry << CI{"XGROUP", CO::JOURNALED, -3, 2, 2}.HFUNC(XGroup)
+                        << CI{"_XGROUP_HELP", CO::NOSCRIPT | CO::HIDDEN, 1, 0, 0}.SetHandler(
+                               XGroupHelp);
+            }
+        """,
+        # Test files register commands of their own.
+        "src/server/generic_family_test.cc": """
+            void CmdGet(CmdArgParser parser, CommandContext* cmd_cntx) {
+              FromATest();
+            }
+
+            void Register(CommandRegistry* registry) {
+              *registry << CI{"GET", 0, 2, 1, 1}.SetHandler(&CmdGet)
+                        << CI{"ONLYINTEST", 0, 1, 0, 0}.SetHandler(&CmdGet);
+            }
+        """,
+    }
+
+    def setUp(self) -> None:
+        temporary_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary_dir.cleanup)
+        self.root = Path(temporary_dir.name)
+        for rel, source in self.SOURCES.items():
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            source = textwrap.dedent(source).replace(
+                "{filler}", "x" * 2 * docs_sync.HANDLER_BODY_MAX_CHARS)
+            path.write_text(source, encoding="utf-8")
+
+    def find(self, command: str) -> dict | None:
+        return docs_sync.find_command_handler_source(self.root, command)
+
+    def test_every_registration_form_resolves_to_its_handler(self) -> None:
+        cases = {
+            # command: (file, function, a line of its body)
+            "GET": ("src/server/string_family.cc", "CmdGet", "auto key = parser.Next();"),
+            "BITPOS": ("src/server/bitops_family.cc", "BitPos", "char open = '{';"),
+            # v2.2.0: a call between CI{...} and HFUNC.
+            "FT.CREATE": ("src/server/search/search_family.cc", "CmdFtCreate",
+                          "ParseCreateParams(&parser);"),
+            # The macro names the class: not Renamer::Rename, defined above it.
+            "RENAME": ("src/server/generic_family.cc", "GenericFamily::Rename",
+                       "cmd_cntx->SendError(RenameGeneric(parser));"),
+            # A subcommand registered with its own handler, not the ACL container.
+            "ACL SETUSER": ("src/server/acl/acl_family.cc", "AclFamily::SetUser",
+                            "auto username = parser.Next();"),
+            "ACL": ("src/server/acl/acl_family.cc", "AclFamily::Acl", "Wrong number of arguments"),
+            # An ACL-only entry and a plain subcommand: the container runs them.
+            "CLIENT KILL": ("src/server/server_family.cc", "ServerFamily::Client",
+                            'if (sub_cmd == "KILL")'),
+            "CLIENT LIST": ("src/server/server_family.cc", "ServerFamily::Client",
+                            'if (sub_cmd == "KILL")'),
+            # Routed to a hidden command (acl_model.ROUTED_SUBCOMMANDS).
+            "XGROUP HELP": ("src/server/stream_family.cc", "XGroupHelp", "SendHelp(cmd_cntx);"),
+            "XGROUP CREATE": ("src/server/stream_family.cc", "CmdXGroup", "parser.MapNext("),
+        }
+        for command, (file, function, line) in cases.items():
+            with self.subTest(command=command):
+                found = self.find(command)
+                self.assertIsNotNone(found)
+                self.assertEqual((found["file"], found["handler_function"]), (file, function))
+                self.assertIn(line, found["handler_body"])
+                # The body is that function alone: the `'{'` literal in BitPos
+                # does not carry it into the next function.
+                self.assertTrue(found["handler_body"].rstrip().endswith("}"))
+                self.assertNotIn("CommandRegistry* registry", found["handler_body"])
+                self.assertFalse(found["handler_body"].startswith("\n"))
+
+    def test_registration_line_points_at_the_entry(self) -> None:
+        found = self.find("ACL SETUSER")
+        source = (self.root / "src/server/acl/acl_family.cc").read_text().splitlines()
+        self.assertIn('CI{"ACL SETUSER"', source[found["registration_line"] - 1])
+
+    def test_long_handler_is_truncated(self) -> None:
+        body = self.find("SET")["handler_body"]
+        self.assertTrue(body.startswith("void CmdSet(CmdArgParser parser"))
+        self.assertTrue(body.endswith("// ... (truncated)\n}"))
+        self.assertLess(len(body), docs_sync.HANDLER_BODY_MAX_CHARS + 40)
+
+    def test_unknown_names_and_test_files_resolve_to_nothing(self) -> None:
+        for command in ("NOSUCH", "QUERY SYNTAX", "ONLYINTEST"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.find(command))
+        self.assertNotIn("FromATest", self.find("GET")["handler_body"])
+
+    def test_registered_command_without_a_readable_handler_is_a_gap(self) -> None:
+        # LOST: the handler is not defined next to its registration. NEWFORM: a
+        # handler call dfly_registry does not know.
+        self.assertIsNone(self.find("LOST"))
+        self.assertIsNone(self.find("NEWFORM"))
+        self.assertEqual(
+            docs_sync.commands_without_handler_source(
+                self.root, ["GET", "ACL SETUSER", "CLIENT", "LOST", "NEWFORM", "FT.CREATE"]),
+            ["LOST", "NEWFORM"],
+        )
+
+    def update_phase(self, commands: list[str]) -> tuple[str, str]:
+        sha = "a" * 40
+        facts = {"meta": {"dragonfly_commit": sha},
+                 "data": {"commands": {c: {} for c in commands},
+                          "command_acl": {c: ["@slow"] for c in commands}}}
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            patch.multiple(docs_sync, DRAGONFLY_CHECKOUT=self.root,
+                           ensure_dragonfly_checkout=lambda _tag: sha),
+            patch.multiple(docs_sync.dfly_refs,
+                           image_version=lambda _ref: (f"dragonfly v2.2.0-{sha}", sha),
+                           load_facts=lambda *_a, **_k: facts),
+            redirect_stdout(stdout), redirect_stderr(stderr),
+        ):
+            docs_sync.update_phase({"after_commit": sha, "files_to_update": []}, "v2.2.0",
+                                   skip_pull=True, dry_run=True)
+        return stdout.getvalue(), stderr.getvalue()
+
+    def test_update_phase_reports_handler_coverage(self) -> None:
+        stdout, stderr = self.update_phase(["GET", "SET", "ACL", "ACL SETUSER", "FT.CREATE"])
+        self.assertIn("handler source: found for 5 of 5 server commands", stdout)
+        self.assertEqual(stderr, "")
+
+        stdout, stderr = self.update_phase(["GET", "LOST", "NEWFORM"])
+        self.assertIn("handler source: found for 1 of 3 server commands", stdout)
+        self.assertIn("WARNING: no handler source for LOST, NEWFORM;", stderr)
+        self.assertIn("tools/docsync/dfly_registry.py", stderr)
 
 
 class SummaryTests(unittest.TestCase):
