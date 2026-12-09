@@ -226,6 +226,12 @@ git diff docs/managing-dragonfly/flags.md
 - The `LLM polish:` line should say `applied`. After `VALIDATION FAILED` or
   `skipped (...)`, only the mechanical result is on disk. The raw output of a
   rejected polish is in `tools/generated/llm_debug/`.
+- Read the block `=== Sections written by the LLM ===`. It prints every section
+  the model wrote next to the server's help text, and nothing else checks the
+  wording. At v2.2.0 the model split a sentence of `--scheduler_poll_min_usec`
+  and turned a conditional switch to the dispatcher into an unconditional one.
+  Fix such a section by hand: a later run leaves it alone unless the flag's help
+  text changes again.
 - Exit codes:
   - **1:** new flags were not added ("Flags missing from doc, NOT added"), or
     a documented flag has no `default:` line ("Default-fix FAILURES").
@@ -391,7 +397,11 @@ resolve the tag to a commit and require all inputs to agree on it
   file whose commit differs from the tag's upstream commit, or from the local
   image, or whose tag no longer exists upstream, is re-captured automatically. The same applies to a file written before
   commit tracking existed. The flags_sync source cache (`source/<tag>.json`)
-  works the same way.
+  works the same way, and is also re-parsed when the facts list a flag it was not
+  parsed for.
+  A fix to the `--helpfull` parser in `dfly_facts.py` does not make cached facts
+  stale: capture them again (`dfly_facts.py --tag $NEW $PULL`, or
+  `flags_sync.py --refresh-facts`).
 - `docs_sync.py` plans record `before_commit`/`after_commit`. Phase 2 stops
   before touching any page in these cases: either commit is no longer what its
   tag points to (re-run discover); the source, image and facts commits differ;
@@ -729,9 +739,13 @@ Three-stage pipeline:
      redeclare `force_epoll`, `tcp_nodelay`), the declaration from the file
      that `--helpfull` names as the flag's group is used.
      Cached in `tools/generated/source/<tag>.json` together with the
-     commit it was parsed at. The cache is re-parsed when that commit no
-     longer matches the facts, and the checkout must match the facts'
-     commit. Only loaded when the LLM polish runs.
+     commit it was parsed at and the flags it was parsed for. The cache is
+     re-parsed when that commit no longer matches the facts or when the
+     facts list a flag it does not cover, and the checkout must match the
+     facts' commit. Only loaded when the LLM polish runs.
+     The helio submodule is not checked out, so the flags that helio
+     declares (11 of the 248 at v2.2.0, among them the `--scheduler_poll_*`
+     flags) reach the model with their `--helpfull` text only.
 
 2. **Mechanical pass.**
    - **Delete** sections for flags the server no longer reports. The
@@ -770,6 +784,9 @@ Three-stage pipeline:
    fails the LLM output is discarded and the mechanical-only result stays
    on disk. The raw response is saved under `tools/generated/llm_debug/`
    for inspection.
+   The validation does not read the descriptions. The run therefore ends with
+   `=== Sections written by the LLM ===`: each section taken from the model,
+   printed next to the server's help text for review.
 
 Upstream `glog-src/` and `abseil_cpp-src/` flags are filtered out of
 auto-add (but their defaults are still corrected if a human chose to
@@ -976,7 +993,12 @@ Sync scripts call this on demand and reuse the cached file while its
 `meta.dragonfly_commit` still matches the tag (see "Tags, commits and
 unreleased versions"). The capture aborts if the image was built from a
 different commit than the tag, if `dragonfly --version` carries no build SHA,
-or if `--helpfull` yields no flags. `meta` also
+if `--helpfull` yields no flags, or if it has a flag entry the parser cannot
+read (`cannot parse N flag(s) of dragonfly --helpfull: ...`): `flags_sync.py`
+deletes the section of every flag the facts do not list and never adds a section
+for a flag they lack. Until the v2.2.0 sync the parser accepted lowercase names
+only and skipped `--MAXSEARCHRESULTS` without a message, so `flags.md` had no
+section for it. `meta` also
 records `dragonfly_version`, `image_id` and `image_local_build`. It can also be
 run by hand:
 

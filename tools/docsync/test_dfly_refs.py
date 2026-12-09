@@ -254,6 +254,98 @@ class DfFactsCaptureTests(unittest.TestCase):
         self.assertIn("no build commit SHA", err)
 
 
+    def test_helpfull_entry_that_cannot_be_parsed_is_rejected(self) -> None:
+        code, err = self.capture(
+            upstream=SHA_A,
+            helpfull="  Flags from a.cc:\n    --good (fine); default: 1;\n    --Broken no help\n")
+        self.assertEqual(code, 1)
+        self.assertIn("cannot parse 1 flag(s)", err)
+        self.assertIn("--Broken", err)
+
+
+class HelpfullParserTests(unittest.TestCase):
+    # The layout abseil prints: a flag at four spaces, its wrapped lines at six.
+    HELPFULL = """\
+dragonfly: a modern in-memory store.
+
+Usage: dragonfly [FLAGS]
+
+
+  Flags from \x1b[0;32mserver/search/search_family.cc\x1b[m:
+    --MAXSEARCHRESULTS (Maximum number of results from ft.search command);
+      default: 1000000;
+    --search_query_string_bytes (Maximum number of bytes in search query
+      string); default: 10240;
+
+  Flags from server/server_family.cc:
+    --aof_rewrite_percentage (With --aof, an automatic checkpoint runs once the
+      log reaches this percentage of the base size, and at least
+      --aof_rewrite_min_size (bytes). 0 disables automatic checkpoints);
+      default: 100;
+    --snapshot_cron (cron expression for the time to save a snapshot, crontab
+      style); default: ;
+    --a_flag_name_that_is_long_enough_to_leave_no_room_for_its_help_on_this_line
+      (Help that starts on a wrapped line); default: "a;b";
+
+
+  Flags from glog-src/src/logging.cc:
+    --logtostderr (log messages go to stderr instead of logfiles);
+      default: false; currently: true;
+
+Try --helpfull to get a list of all flags or --help=substring shows help for
+flags which include specified substring in either in the name, or description or
+path.
+"""
+
+    def test_every_entry_is_parsed(self) -> None:
+        flags = dfly_facts.parse_helpfull(self.HELPFULL)
+        self.assertEqual(sorted(flags), [
+            "MAXSEARCHRESULTS",
+            "a_flag_name_that_is_long_enough_to_leave_no_room_for_its_help_on_this_line",
+            "aof_rewrite_percentage", "logtostderr", "search_query_string_bytes",
+            "snapshot_cron",
+        ])
+        self.assertEqual(flags["MAXSEARCHRESULTS"], {
+            "default": "1000000", "type": None, "group": "server/search/search_family.cc",
+            "description": "Maximum number of results from ft.search command",
+        })
+        self.assertEqual(flags["search_query_string_bytes"]["default"], "10240")
+        self.assertEqual(flags["snapshot_cron"]["default"], "")
+        long_name = "a_flag_name_that_is_long_enough_to_leave_no_room_for_its_help_on_this_line"
+        self.assertEqual(flags[long_name]["description"], "Help that starts on a wrapped line")
+        self.assertEqual(flags[long_name]["default"], '"a;b"')
+        self.assertEqual(flags[long_name]["group"], "server/server_family.cc")
+
+    def test_wrapped_line_that_starts_with_a_flag_name_is_not_an_entry(self) -> None:
+        flags = dfly_facts.parse_helpfull(self.HELPFULL)
+        self.assertNotIn("aof_rewrite_min_size", flags)
+        self.assertEqual(flags["aof_rewrite_percentage"], {
+            "default": "100", "type": None, "group": "server/server_family.cc",
+            "description": "With --aof, an automatic checkpoint runs once the log reaches this "
+                           "percentage of the base size, and at least --aof_rewrite_min_size "
+                           "(bytes). 0 disables automatic checkpoints",
+        })
+
+    def test_changed_value_is_not_part_of_the_default(self) -> None:
+        flag = dfly_facts.parse_helpfull(self.HELPFULL)["logtostderr"]
+        self.assertEqual((flag["default"], flag["current"]), ("false", "true"))
+        self.assertEqual(flag["group"], "glog-src/src/logging.cc")
+
+    def test_entry_that_cannot_be_parsed_raises(self) -> None:
+        text = ("  Flags from a.cc:\n"
+                "    --good (fine); default: 1;\n"
+                "    --Broken_One no parentheses; default: 2;\n"
+                "    --broken_two (never closed\n")
+        with self.assertRaises(RuntimeError) as raised:
+            dfly_facts.parse_helpfull(text)
+        self.assertIn("cannot parse 2 flag(s)", str(raised.exception))
+        self.assertIn("--Broken_One, --broken_two", str(raised.exception))
+
+    def test_output_without_flags_is_empty(self) -> None:
+        self.assertEqual(dfly_facts.parse_helpfull(""), {})
+        self.assertEqual(dfly_facts.parse_helpfull("Usage: dragonfly [FLAGS]\n  --not_a_flag\n"), {})
+
+
 class DocsSyncDiscoverTests(GitFixture):
     def test_prompt_lists_every_changed_file_with_src_first(self) -> None:
         for i in range(250):
@@ -575,11 +667,15 @@ class DocsSyncUpdatePreflightTests(unittest.TestCase):
 
 class FlagsSyncSourceCacheTests(unittest.TestCase):
     def run_capture(self, source_dir: Path, cache_commit: str | None, facts_commit: str,
-                    parser: int = flags_sync.SOURCE_PARSER_VERSION) -> tuple[dict, list[str]]:
+                    parser: int = flags_sync.SOURCE_PARSER_VERSION,
+                    cache_targets: list[str] | None = ["port"]) -> tuple[dict, list[str]]:
         cache = source_dir / "v2.0.0.json"
         if cache_commit:
-            cache.write_text(json.dumps({"tag": "v2.0.0", "commit": cache_commit, "parser": parser,
-                                         "flags": {"port": {"cached": True}}}))
+            cached = {"tag": "v2.0.0", "commit": cache_commit, "parser": parser,
+                      "flags": {"port": {"cached": True}}}
+            if cache_targets is not None:
+                cached["targets"] = cache_targets
+            cache.write_text(json.dumps(cached))
         checkouts: list[str] = []
 
         def ensure_checkout(_checkout, tag, _repo):
@@ -616,6 +712,26 @@ class FlagsSyncSourceCacheTests(unittest.TestCase):
         self.assertEqual(facts, {"port": {"parsed": True}})
         self.assertEqual(checkouts, ["v2.0.0"])
         self.assertEqual(written["commit"], SHA_A)
+
+    def test_cache_parsed_for_other_flags_is_reparsed(self) -> None:
+        # Facts re-captured at the same commit can list a flag the cache never saw.
+        for cache_targets in (["bind"], None):
+            with self.subTest(cache_targets=cache_targets), \
+                    tempfile.TemporaryDirectory() as temporary_dir:
+                source_dir = Path(temporary_dir)
+                facts, checkouts = self.run_capture(source_dir, SHA_A, SHA_A,
+                                                    cache_targets=cache_targets)
+                written = json.loads((source_dir / "v2.0.0.json").read_text())
+                self.assertEqual(facts, {"port": {"parsed": True}})
+                self.assertEqual(checkouts, ["v2.0.0"])
+                self.assertEqual(written["targets"], ["port"])
+
+    def test_cache_parsed_for_more_flags_is_reused(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            facts, checkouts = self.run_capture(Path(temporary_dir), SHA_A, SHA_A,
+                                                cache_targets=["bind", "port"])
+        self.assertEqual(facts, {"port": {"cached": True}})
+        self.assertEqual(checkouts, [])
 
 
 if __name__ == "__main__":

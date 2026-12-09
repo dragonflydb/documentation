@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools.docsync import flags_sync
@@ -89,6 +90,50 @@ class DryRunTests(unittest.TestCase):
         self.assertIn("--dry-run", out.getvalue())
 
 
+class PolishRunTests(unittest.TestCase):
+    def test_new_flag_is_added_and_reported_next_to_its_help_text(self) -> None:
+        intro = "# Flags\n\n## Available Flags\n\n"
+        port = "### `--port`\n  Redis port.\n\n  `default: 6379`\n"
+        added = ("### `--MAXSEARCHRESULTS`\n  Maximum number of results that `FT.SEARCH` returns.\n\n"
+                 "  `default: 1000000`\n\n")
+        usage = {"input_tokens": 1, "output_tokens": 1, "reasoning_tokens": 0,
+                 "response_status": "completed"}
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            root = Path(temporary_dir)
+            flags_page = root / "flags.md"
+            flags_page.write_text(intro + port)
+            facts = root / "facts.json"
+            facts.write_text(json.dumps({"tag": "v2.0.0", "meta": {}, "data": {"flags": {
+                "port": {"default": "6379", "description": "Redis port.", "type": None,
+                         "group": "server/main_service.cc"},
+                "MAXSEARCHRESULTS": {
+                    "default": "1000000", "type": None, "group": "server/search/search_family.cc",
+                    "description": "Maximum number of results from ft.search command"},
+            }}}))
+            with (
+                patch.multiple(
+                    flags_sync, FLAGS_PAGE=flags_page, SOURCE_DIR=root / "source",
+                    create_client=lambda: SimpleNamespace(close=lambda: None),
+                    call_llm=lambda *_a, **_k: ({"markdown": intro + added + port, "notes": []},
+                                                usage),
+                    load_or_capture_source=lambda *_a, **_k: {}),
+                patch.object(flags_sync.sys, "argv", ["flags_sync.py", "--facts", str(facts)]),
+                patch.dict(flags_sync.os.environ, {"OPENAI_API_KEY": "test"}),
+                redirect_stdout(io.StringIO()) as out,
+            ):
+                code = flags_sync.main()
+            self.assertEqual(flags_page.read_text(), intro + added + port)
+        self.assertEqual(code, 0)
+        self.assertIn("LLM polish: applied\n  refreshed 1 flag section(s)\n", out.getvalue())
+        self.assertIn("=== Sections written by the LLM (1) — compare each with the server's "
+                      "help text ===\n"
+                      "  --MAXSEARCHRESULTS\n"
+                      "    help: Maximum number of results from ft.search command\n"
+                      "    page: Maximum number of results that `FT.SEARCH` returns.\n"
+                      "          `default: 1000000`\n", out.getvalue())
+        self.assertNotIn("kept the page's text", out.getvalue())
+
+
 class MergePolishTests(unittest.TestCase):
     MECH = ("# Flags\n\nIntro.\n\n## Available Flags\n\n"
             "### `--alpha`\n  Alpha flag.\n\n  `default: 1`\n\n"
@@ -122,6 +167,32 @@ class MergePolishTests(unittest.TestCase):
         merged, _, added = flags_sync.merge_polish(self.MECH, polished, {"omega"})
         self.assertEqual(added, ["omega"])
         self.assertTrue(merged.endswith("  `default: 3`\n\n### `--omega`\n  Last.\n\n  `default: 9`\n"))
+
+    def test_flag_names_with_capital_letters_are_sections(self) -> None:
+        page = self.MECH.replace(
+            "### `--gamma`",
+            "### `--MAXSEARCHRESULTS`\n  Limit.\n\n  `default: 1000000`\n\n### `--gamma`")
+        sections = flags_sync.parse_sections(page)
+        self.assertEqual(list(sections), ["alpha", "beta", "MAXSEARCHRESULTS", "gamma"])
+        self.assertEqual(sections["beta"].body, "  Beta flag.\n\n  `default: 2`\n\n")
+        self.assertEqual(sections["MAXSEARCHRESULTS"].default, "1000000")
+        server = {name: {"default": section.default, "group": "server/a.cc"}
+                  for name, section in sections.items()}
+
+        # A documented flag is neither missing nor obsolete, and a new one is merged.
+        text, mech = flags_sync.mechanical_pass(page, server, server)
+        self.assertEqual((text, mech.missing_from_doc, mech.removed_from_doc), (page, [], []))
+        _, mech = flags_sync.mechanical_pass(self.MECH, server, server)
+        self.assertEqual(mech.missing_from_doc, ["MAXSEARCHRESULTS"])
+        merged, discarded, added = flags_sync.merge_polish(self.MECH, page, {"MAXSEARCHRESULTS"})
+        self.assertEqual((merged, discarded, added), (page, [], ["MAXSEARCHRESULTS"]))
+        self.assertEqual(flags_sync.validate_polish(merged, server, set(server), {}), [])
+        duplicated = page + "\n### `--MAXSEARCHRESULTS`\n  Again.\n\n  `default: 1000000`\n"
+        self.assertIn("duplicate flag section(s): ['MAXSEARCHRESULTS']",
+                      flags_sync.validate_polish(duplicated, server, set(server), {}))
+        deduplicated, dropped = flags_sync.deduplicate_sections(duplicated)
+        self.assertEqual(dropped, ["MAXSEARCHRESULTS"])
+        self.assertEqual(list(flags_sync.parse_sections(deduplicated)), list(sections))
 
     def test_help_text_changes(self) -> None:
         sections = flags_sync.parse_sections(self.MECH)

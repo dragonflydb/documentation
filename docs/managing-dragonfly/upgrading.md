@@ -61,7 +61,7 @@ The current flags are described in [Server Configuration Flags](./flags.md).
 
 - [`--enable_resp_io_loop_v2`](./flags.md#--enable_resp_io_loop_v2) is now `true` (was `false`): RESP connections use the event-driven IoLoopV2.
 - [`--use_oah_set`](./flags.md#--use_oah_set) is now `true` (was `false`): set values are stored in OAHSet instead of StringSet.
-- [`--disable_scope_based_mem_track`](./flags.md#--disable_scope_based_mem_track) is now `false` (was `true`): scope-based memory metrics are collected.
+- `--disable_scope_based_mem_track` is now `false` (was `true`): scope-based memory metrics are collected.
 
 To keep the v2.0 behavior, set the old value explicitly, for example `--enable_resp_io_loop_v2=false`.
 
@@ -128,7 +128,7 @@ As a result, a user defined as `+@all -@write` can no longer run `JSON.SET`, `BF
   v2.0 accepted malformed hashes in ACL files without an error. Files written by `ACL SAVE` on v2.0 load unchanged.
 - `CONFIG SET requirepass <password>` now replaces all passwords of the `default` user. v2.0 added the new password and kept the old ones.
   `CONFIG SET requirepass ""` makes `default` a `nopass` user and removes its passwords.
-- [`--jwt_validate`](./flags.md#--jwt_validate) can only be set at startup. `CONFIG SET jwt_validate` returns `ERR Unknown option or number of arguments for CONFIG SET - 'jwt_validate'`.
+- `--jwt_validate` can only be set at startup. `CONFIG SET jwt_validate` returns `ERR Unknown option or number of arguments for CONFIG SET - 'jwt_validate'`.
 
 ### Network listeners
 
