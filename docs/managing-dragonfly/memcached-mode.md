@@ -19,6 +19,8 @@ AcceptServer - listening on port 11211
 AcceptServer - listening on port 6379
 ```
 
+A Memcached command line can contain at most the number of tokens configured by the `max_multi_bulk_len` flag, which defaults to `65536`. Therefore, a single `get` command can name up to `65535` keys by default. If a command line exceeds the limit, Dragonfly replies with `CLIENT_ERROR bad command line format` and closes the connection.
+
 ## Keyspace Sharing
 
 It is notable that **the Memcached API shares the same keyspace with the Redis API logical database `0`**.

@@ -33,14 +33,16 @@ The reply is the result returned by the script, using the [RESP](https://valkey.
 
 ```shell
 dragonfly> SET mykey 1
+OK
 dragonfly> EVAL_RO "return redis.call('GET', KEYS[1])" 1 mykey
 "1"
 ```
 
 ```shell
 dragonfly> SET mykey 1
+OK
 dragonfly> EVAL_RO "redis.call('SET', KEYS[1], 'x'); return 1" 1 mykey
-(error) ERR Error running script (call to 32c1c320503641a699eba3c8f1f16cacb98c3393): @user_script:2: Write commands are not allowed from read-only scripts
+(error) ERR Error running script (call to 32c1c320503641a699eba3c8f1f16cacb98c3393): @user_script:1: -ERR Write commands are not allowed from read-only scripts
 ```
 
 ## Notes

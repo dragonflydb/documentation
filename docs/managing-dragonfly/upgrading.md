@@ -144,6 +144,7 @@ With RESP2 and RESP3:
 |---|---|---|
 | `ACL WHOAMI` | `"User is default"` | `"default"` |
 | `CLIENT GETNAME` on a connection without a name | The connection id, such as `"2"` | Null |
+| `CLIENT LIST`, `CLIENT INFO` | `name=<id>` for a connection without a name, and a `flags` field only when a flag is set | An empty `name=`, and `flags=N` when no flag is set |
 | `CLIENT KILL <ip:port>` | `1` or `0` | `OK`, or `ERR No such client` |
 | `CLIENT KILL ID <id>` and `CLIENT KILL ADDR <ip:port>` that match the calling connection | Closes it | `0`. The calling connection is skipped unless `SKIPME no` is given |
 | `ZRANDMEMBER key` | An array with one member | The member as a bulk string |
@@ -153,6 +154,8 @@ With RESP2 and RESP3:
 | `GEODIST`, and the distances of `GEORADIUS`, `GEORADIUSBYMEMBER` and `GEOSEARCH` with `WITHDIST` | Full precision, such as `"166274.15156960036"` | Four decimal places: `"166274.1516"` |
 | `GEORADIUS`, `GEORADIUSBYMEMBER` and `GEOSEARCH` with `WITHHASH` | The hash as a bulk string, or as a double with RESP3 | The hash as an integer |
 | `INCRBYFLOAT`, `HINCRBYFLOAT` | `"0.30000000000000004"` after `0.1` is added three times | `"0.3"` |
+| `BF.INFO` with a selector, such as `BF.INFO key CAPACITY` | An integer | An array with one integer, or a map with one entry with RESP3 |
+| `BF.INFO`, `CF.INFO`, `CMS.INFO`, `TOPK.INFO` | Property names as bulk strings | Property names as simple strings |
 
 With RESP3 only:
 
@@ -166,12 +169,14 @@ With RESP3 only:
 | `CLIENT INFO` | A bulk string | A verbatim string |
 | `BF.ADD`, `BF.MADD`, `BF.EXISTS`, `BF.MEXISTS`, `CF.ADD`, `CF.ADDNX`, `CF.INSERT`, `CF.EXISTS`, `CF.MEXISTS`, `CF.DEL`, `TOPK.QUERY` | Integers `1` and `0` | Booleans |
 | `BF.INFO`, `CF.INFO`, `CMS.INFO`, `TOPK.INFO` | A flat array | A map |
-| `JSON.ARRLEN`, `JSON.ARRAPPEND`, `JSON.ARRINDEX`, `JSON.ARRINSERT`, `JSON.ARRPOP`, `JSON.ARRTRIM`, `JSON.OBJLEN`, `JSON.OBJKEYS`, `JSON.STRLEN`, `JSON.STRAPPEND`, `JSON.TOGGLE` with a legacy path such as `.a` | An array with one element | The element itself |
+| `JSON.ARRLEN`, `JSON.ARRAPPEND`, `JSON.ARRINDEX`, `JSON.ARRINSERT`, `JSON.ARRPOP`, `JSON.ARRTRIM`, `JSON.OBJLEN`, `JSON.OBJKEYS`, `JSON.STRLEN`, `JSON.STRAPPEND`, `JSON.TOGGLE`, `JSON.DEBUG FIELDS`, `JSON.DEBUG MEMORY` with a legacy path such as `.a` | An array with one element | The element itself |
 | `JSON.NUMINCRBY`, `JSON.NUMMULTBY` | One number | An array with one entry for each match, null for a value that is not a number |
 | `JSON.TYPE` with a path that matches several values | `[["integer"], ["string"]]` | `[["integer", "string"]]` |
 | `FT.*` commands | Arrays | Maps: see [Search](#v22-search) |
 
 v2.2 computes `INCRBYFLOAT` and `HINCRBYFLOAT` with higher precision than v2.1 and returns the result as a string to Lua scripts as well: convert it with `tonumber()` where a script needs a number.
+
+`RESET` now clears the connection name. v2.1 kept it.
 
 ### Pub/Sub
 

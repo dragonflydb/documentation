@@ -43,24 +43,36 @@ dragonfly> CLIENT HELP
 13)       Kill connections made from the specified address
 14)     * LADDR (<ip:port>|<unixsocket>:0)
 15)       Kill connections made to specified local address
-16)     * ID <client-id>
-17)       Kill connections by client id.
-18) LIST
-19)     Return information about client connections.
-20) UNPAUSE
-21)     Stop the current client pause, resuming traffic.
-22) PAUSE <timeout> [WRITE|ALL]
-23)     Suspend all, or just write, clients for <timeout> milliseconds.
-24) SETNAME <name>
-25)     Assign the name <name> to the current connection.
-26) SETINFO <option> <value>
-27) Set client meta attr. Options are:
-28)     * LIB-NAME: the client lib name.
-29)     * LIB-VER: the client lib version.
-30) TRACKING (ON|OFF) [OPTIN] [OPTOUT] [NOLOOP]
-31)     Control server assisted client side caching.
-32) MIGRATE <client-id> <tid>
-33)     Migrates connection specified by client-id to the specified thread id.
-34) HELP
-35)     Print this help.
+16)     * TYPE (NORMAL|MASTER|REPLICA|PUBSUB)
+17)       Kill connections by type.
+18)     * USER <username>
+19)       Kill connections authenticated by <username>.
+20)     * SKIPME (YES|NO)
+21)       Skip killing current connection (default: yes).
+22)     * ID <client-id>
+23)       Kill connections by client id.
+24)     * MAXAGE <maxage>
+25)       Kill connections older than the specified age.
+26) INFO
+27)     Return information about the current client connection.
+28) LIST
+29)     Return information about client connections.
+30) UNPAUSE
+31)     Stop the current client pause, resuming traffic.
+32) PAUSE <timeout> [WRITE|ALL]
+33)     Suspend all, or just write, clients for <timeout> milliseconds.
+34) SETNAME <name>
+35)     Assign the name <name> to the current connection.
+36) SETINFO <option> <value>
+37) Set client meta attr. Options are:
+38)     * LIB-NAME: the client lib name.
+39)     * LIB-VER: the client lib version.
+40) TRACKING (ON|OFF) [OPTIN] [OPTOUT] [NOLOOP]
+41)     Control server assisted client side caching.
+42) TRACKINGINFO
+43)     Report tracking status for the current connection.
+44) MIGRATE <client-id> <tid>
+45)     Migrates connection specified by client-id to the specified thread id.
+46) HELP
+47)     Print this help.
 ```

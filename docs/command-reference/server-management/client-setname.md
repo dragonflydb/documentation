@@ -28,7 +28,7 @@ It is possible to entirely remove the connection name setting it to the empty st
 
 The connection name can be inspected using `CLIENT GETNAME`.
 
-A new connection is named after its connection ID (the value that `CLIENT ID` returns) until a name is set.
+A new connection has no name until one is set.
 
 Tip: setting names to connections is a good way to debug connection leaks due to bugs in the application using Dragonfly.
 

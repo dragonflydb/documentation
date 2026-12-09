@@ -16,7 +16,7 @@ This command is particularly useful for monitoring and managing consumer group m
 ## Syntax
 
 ```shell
-XPENDING key group [start end count] [consumer]
+XPENDING key group [[IDLE min-idle-time] start end count [consumer]]
 ```
 
 - **Time complexity:** O(N) with N being the number of elements returned, so asking for a small fixed number of entries per call is O(1).
@@ -29,6 +29,7 @@ XPENDING key group [start end count] [consumer]
 
 - `key`: The name of the stream.
 - `group`: The name of the consumer group to inspect.
+- `IDLE min-idle-time` (optional): Returns only the messages that have been idle for at least `min-idle-time` milliseconds.
 - `start` (optional): Start ID for the range of messages to retrieve.
 - `end` (optional): End ID for the range of messages.
 - `count` (optional): Maximum number of messages to return.
@@ -38,6 +39,7 @@ XPENDING key group [start end count] [consumer]
 
 - The `XPENDING` command returns the number of pending messages, followed by a summary with detailed information about specified pending messages.
 - It includes smallest and greatest ID among the pending messages, and then list every consumer in the consumer group with at least one pending message, and the number of pending messages it has.
+  The number of pending messages of each consumer is returned as a bulk string.
 
 ## Code Examples
 
@@ -63,7 +65,7 @@ dragonfly> XPENDING mystream mygroup
 2) "1752095746463-0"
 3) "1752095746463-0"
 4) 1) 1) "myconsumer"
-      2) (integer) 1
+      2) "1"
 ```
 
 ### Extended Form for `XPENDING`

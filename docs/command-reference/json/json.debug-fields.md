@@ -67,7 +67,7 @@ dragonfly> JSON.DEBUG fields arr_doc '$[*]'
 8) (integer) 2  # {"a":1,"b":2}
 9) (integer) 4  # [1,2,3,4]
 
-dragonfly> JSON.DEBUG fields arr_doc '$[7,8]'
+dragonfly> JSON.DEBUG fields arr_doc '$[7:9]'
 1) (integer) 2  # {"a":1,"b":2}
 2) (integer) 4  # [1,2,3,4]
 

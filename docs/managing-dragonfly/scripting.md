@@ -60,5 +60,7 @@ This option is disabled by default because unpredictability, atomicity and multi
 Dragonfly's Lua environment runs in a restricted sandbox. The following restrictions apply:
 
 - The `load()` function is restricted to text mode only (binary chunks are not accepted).
-- The built-in `rawset`, `setmetatable`, and `getmetatable` functions are replaced with protected versions that refuse to modify or read the metatable of the global environment (`_G`). (These functions can still be reassigned or shadowed inside a script; the protection guards the global environment, it does not prevent a script from overriding the names.)
+- The table of global variables and library tables, such as `string`, `math`, `table`, and `redis`, are read-only. Scripts cannot assign global names or modify fields in these libraries, but they can shadow global names with local variables and modify local variables and elements of `KEYS` and `ARGV`.
+- The built-in `rawset`, `setmetatable`, and `getmetatable` functions are protected against modifying or reading the metatable of the global environment (`_G`). Calling `rawset` or `setmetatable` on `_G` fails, while `getmetatable(_G)` raises `Script attempted to access metatable of global environment`.
+- The `cjson.encode()` and `cjson.decode()` functions accept at most 50 levels of nesting.
 - The `dragonfly.randstr()` helper validates its input size argument and rejects values that exceed allowed limits.
