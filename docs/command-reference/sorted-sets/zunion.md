@@ -36,7 +36,7 @@ ZUNION numkeys key [key ...] [WEIGHTS weight [weight ...]] [AGGREGATE <SUM | MIN
 
 ## Return Values
 
-- The command returns the result of the union with, optionally, their scores when `WITHSCORES` is used.
+- The command returns the result of the union. When `WITHSCORES` is used, RESP2 returns members and scores as alternating elements, while RESP3 returns an array of member-score pairs.
 
 ## Code Examples
 

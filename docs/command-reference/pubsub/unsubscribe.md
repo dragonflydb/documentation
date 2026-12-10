@@ -32,9 +32,9 @@ dragonfly> PUBLISH foo message
 dragonfly> PUBLISH bar message
 ---
 user:1>
-recieved 'message' in foor 
-recieved 'message' in bar 
+received 'message' in foo
+received 'message' in bar
 user:1> UNSUBSCRIBE
-<user:1 will not recieve any more messages>
+<user:1 will not receive any more messages>
 ```
 

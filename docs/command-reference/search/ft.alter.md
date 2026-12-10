@@ -12,7 +12,7 @@ FT.ALTER {index} SCHEMA ADD {attribute} {options} ...
 
 **Time complexity:** O(N) where N is the number of keys in the keyspace
 
-**ACL Categories:** @ft_search, @slow, @write
+**ACL Categories:** @ft_search
 
 ## Description
 

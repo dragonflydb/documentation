@@ -66,6 +66,7 @@ dragonfly> XREADGROUP GROUP mygroup consumer-1 COUNT 1 STREAMS mystream >
             2) "value1"
 
 # Another consumer (i.e., 'consumer-2') claims the pending message.
+# Wait for more than 10 seconds first, so the message is idle long enough to be claimed.
 dragonfly> XCLAIM mystream mygroup consumer-2 10000 "1629392070655-0"
 1) 1) "1629392070655-0"
    2) 1) "field1"
@@ -77,6 +78,7 @@ dragonfly> XCLAIM mystream mygroup consumer-2 10000 "1629392070655-0"
 Only get the IDs of claimed messages:
 
 ```shell
+# A claim resets the idle time of the message, so wait for more than 10 seconds again.
 dragonfly> XCLAIM mystream mygroup consumer-2 10000 "1629392070655-0" JUSTID
 1) "1629392070655-0"
 ```
@@ -86,6 +88,7 @@ dragonfly> XCLAIM mystream mygroup consumer-2 10000 "1629392070655-0" JUSTID
 Adjust the message's idle time and retry count upon claiming:
 
 ```shell
+# A claim resets the idle time of the message, so wait for more than 10 seconds again.
 dragonfly> XCLAIM mystream mygroup consumer-2 10000 "1629392070655-0" IDLE 5000 RETRYCOUNT 2
 1) 1) "1629392070655-0"
    2) 1) "field1"

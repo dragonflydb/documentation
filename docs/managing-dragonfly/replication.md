@@ -76,9 +76,14 @@ After running `REPLICAOF NO ONE` on a replica of the failed primary, the former 
 
 ### Expired Key Deletion on Replicas
 
-By default, replicas proactively delete expired keys when those keys are read.
-Start a replica with `--replica_delete_expired=false` to disable this behavior and wait for the primary to propagate deletions instead.
-Keeping the default can reduce memory usage on replicas that have many keys with TTLs, at the cost of a small amount of additional work on the replica.
+A replica does not return expired keys to clients. By default, it keeps them in memory until the primary propagates their deletion,
+so `DBSIZE` and `INFO keyspace` on the replica can still count keys that have already expired.
+
+Start a replica with [`--replica_delete_expired=true`](./flags.md#--replica_delete_expired) to make it delete an expired key as soon as a client reads it.
+This can reduce memory usage on replicas that have many keys with TTLs, at the cost of a small amount of additional work on the replica.
+However, a replica that lags behind the primary can then delete a key whose TTL the primary has already extended.
+
+Before v2.2, this flag was `true` by default.
 
 ## Secure Replication with TLS
 

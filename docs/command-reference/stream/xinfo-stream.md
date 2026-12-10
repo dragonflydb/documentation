@@ -50,18 +50,24 @@ dragonfly> XINFO STREAM mystream
  4) (integer) 1
  5) "radix-tree-nodes"
  6) (integer) 2
- 7) "groups"
- 8) (integer) 0
- 9) "last-generated-id"
-10) "1632494980015-0"
-11) "first-entry"
-12) 1) "1632494980015-0"
+ 7) "last-generated-id"
+ 8) "1632494980015-0"
+ 9) "max-deleted-entry-id"
+10) "0-0"
+11) "entries-added"
+12) (integer) 1
+13) "recorded-first-entry-id"
+14) "1632494980015-0"
+15) "groups"
+16) (integer) 0
+17) "first-entry"
+18) 1) "1632494980015-0"
     2) 1) "sensor-id"
        2) "1234"
        3) "temperature"
        4) "19.8"
-13) "last-entry"
-14) 1) "1632494980015-0"
+19) "last-entry"
+20) 1) "1632494980015-0"
     2) 1) "sensor-id"
        2) "1234"
        3) "temperature"

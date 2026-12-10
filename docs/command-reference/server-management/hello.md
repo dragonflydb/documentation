@@ -32,8 +32,8 @@ dragonfly> HELLO
  1) "server"
  2) "redis"
  3) "version"
- 4) "6.2.11"
- 5) "dfly_version"
+ 4) "7.4.0"
+ 5) "dragonfly_version"
  6) "df-dev"
  7) "proto"
  8) (integer) 2
@@ -51,8 +51,8 @@ Clients that want to handshake using the RESP3 mode need to call the HELLO comma
 ```shell
 dragonfly> HELLO 3
 1# "server" => "redis"
-2# "version" => "6.2.11"
-3# "dfly_version" => "df-dev"
+2# "version" => "7.4.0"
+3# "dragonfly_version" => "df-dev"
 4# "proto" => (integer) 3
 5# "id" => (integer) 1
 6# "mode" => "standalone"

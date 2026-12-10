@@ -76,6 +76,21 @@ flags which include specified substring in either in the name, description or pa
 
   `default: ""`
 
+### `--auth_validate`
+  Delegate `AUTH` to the external authentication agent configured by `--auth_validate_url`. This flag is startup-only. A missing or invalid URL causes authentication to be rejected.
+
+  `default: false`
+
+### `--auth_validate_url`
+  Trusted HTTP authentication agent URL. Dragonfly sends a JSON POST containing `username` and `password`; tokens use the password field. The response must contain `valid`, `username`, and optionally `exp` as Unix seconds. The returned username must identify an active ACL user. TLS and local caching are not supported.
+
+  `default: ""`
+
+### `--auth_validate_timeout_ms`
+  Timeout, in milliseconds, for external authentication HTTP requests. A timeout causes authentication to be rejected.
+
+  `default: 300`
+
 ### `--dbfilename`
   The filename to save/load the DB. In addition to `{timestamp}`, the `{Y}`, `{m}`, and `{d}` macros can be used.
 
@@ -87,7 +102,7 @@ flags which include specified substring in either in the name, description or pa
   `default: ""`
 
 ### `--aof`
-  If true, each shard logs its writes to an append-only file in `--dir`. Experimental; see [Append Only File (AOF)](./aof.md) for the requirements and limitations.
+  If true, each shard logs its writes to an append-only file in `--dir`. See [Append Only File (AOF)](./aof.md) for the requirements.
 
   `default: false`
 
@@ -95,6 +110,16 @@ flags which include specified substring in either in the name, description or pa
   Per shard, the number of unwritten AOF bytes above which the shard blocks until writes complete. Do not set it below `8kb`, the size of an AOF log block. See [Append Only File (AOF)](./aof.md).
 
   `default: 64.00MiB`
+
+### `--aof_rewrite_min_size`
+  With `--aof`, no automatic checkpoint runs while the log size is below this value.
+
+  `default: 64.00MiB`
+
+### `--aof_rewrite_percentage`
+  With `--aof`, an automatic checkpoint runs once the log reaches this percentage of its base size and is at least `--aof_rewrite_min_size`. A value of 0 disables automatic checkpoints.
+
+  `default: 100`
 
 ### `--snapshot_cron`
   Cron expression for the time to save a snapshot, crontab style.
@@ -105,6 +130,11 @@ flags which include specified substring in either in the name, description or pa
   Per-shard-thread socket egress bandwidth budget in bytes per second. Each shard throttles its snapshot traversal loop to stay under this rate. Accepts human-readable sizes such as `100mb` and `1gb`. S3 upload sockets are also paced at this rate unless `s3_upload_traffic_mark` is set. A value of 0 disables throttling.
 
   `default: 0B`
+
+### `--snapshot_output_buffer_limit`
+  Number of serialized bytes that each shard's snapshot may queue for the sink before producers wait. This lets a write that serializes a bucket inline during a save or full synchronization proceed without waiting on a slow replica or storage. A value of 0 makes every producer wait for its data to be written.
+
+  `default: 64.00MiB`
 
 ### `--admin_bind`
   If set, the admin console TCP connection would be bind to the given address.
@@ -129,15 +159,9 @@ flags which include specified substring in either in the name, description or pa
   `default: 30`
 
 ### `--max_multi_bulk_len`
-  Maximum multi-bulk (array) length that is allowed to be accepted when parsing RESP protocol
+  Maximum multi-bulk (array) length that is allowed to be accepted when parsing RESP protocol, and the maximum number of tokens in a memcache command line
 
   `default: 65536`
-
-### `--migrate_connections`
-  When enabled, Dragonfly will try to migrate connections to the target thread on which they operate. Currently this is
-  only supported for Lua script invocations, and can happen at most once per connection.
-
-  `default: true`
 
 ### `--no_tls_on_admin_port`
   Allow non-tls connections on admin port.
@@ -622,21 +646,6 @@ flags which include specified substring in either in the name, description or pa
 
   `default: 32`
 
-### `--jwt_validate`
-  Master switch for JWT-mode authentication. When true, every `AUTH` credential is sent to `--jwt_validate_url` instead of being checked against the local ACL password store. The URL must be set at startup. This flag is startup-only and cannot be set with `CONFIG SET`.
-
-  `default: false`
-
-### `--jwt_validate_timeout_ms`
-  Deadline in milliseconds for the complete JWT validation HTTP call. A validator that does not respond before the deadline causes `AUTH` to be rejected.
-
-  `default: 300`
-
-### `--jwt_validate_url`
-  HTTP endpoint used to validate `AUTH` credentials in JWT mode. The endpoint must return JSON containing `valid`, `username`, and optionally `exp`. The named ACL user must already be provisioned. Dragonfly does not cache validation results, and the endpoint uses plain HTTP without TLS.
-
-  `default: ""`
-
 ### `--cluster_announce_ip`
   Ip that cluster commands announce to the client.
 
@@ -802,6 +811,11 @@ flags which include specified substring in either in the name, description or pa
 
   `default: true`
 
+### `--enable_scope_based_mem_track`
+  Enable scope-based memory metrics.
+
+  `default: false`
+
 ### `--enable_memcache_io_loop_v2`
   Enable the event-driven IoLoopV2 for Memcache connections.
 
@@ -858,7 +872,7 @@ flags which include specified substring in either in the name, description or pa
   `default: 0`
 
 ### `--fiber_safety_margin`
-  If > 0, ensures the stack each fiber has at least this margin. The check is done at fiber destruction time.
+  If > 0, ensures the stack each fiber has at least this margin. The check is done at fiber destruction time. Values larger than 8192 are clamped.
 
   `default: 1024`
 
@@ -866,11 +880,6 @@ flags which include specified substring in either in the name, description or pa
   Authentication token for Google Cloud Storage access.
 
   `default: ""`
-
-### `--gcs_dry_upload`
-  If true, performs a dry run upload to Google Cloud Storage without actually writing data.
-
-  `default: false`
 
 ### `--get_zero_copy`
   If true, `GET` and `MGET` return a borrowed view into the CompactObj raw payload for large raw strings. If false, they use the materializing path. This flag can be used to compare the zero-copy and materializing read paths.
@@ -1003,7 +1012,7 @@ flags which include specified substring in either in the name, description or pa
   `default: 100`
 
 ### `--migration_buckets_cpu_budget`
-  CPU budget used for migration bucket serialization and slot flushing.
+  Per-shard CPU budget shared by all outgoing migration serializers and slot flushing
 
   `default: 0.2`
 
@@ -1026,6 +1035,11 @@ flags which include specified substring in either in the name, description or pa
   notify-keyspace-events. Only `Ex` is supported for now.
 
   `default: ""`
+
+### `--tracking_table_max_keys`
+  Maximum number of keys in the client tracking tables of all namespaces. When this limit is exceeded, tracked keys are dropped and their clients receive invalidation messages. A value of 0 removes the limit; with -1, the estimated memory used by the tables is limited to approximately 10% of `maxmemory`.
+
+  `default: -1`
 
 ### `--omit_basic_usage`
   Omit printing basic usage info.
@@ -1051,11 +1065,6 @@ flags which include specified substring in either in the name, description or pa
   V2 only: in `ParseLoop`, defer executing a parsed pipeline batch and return to the read loop to accumulate more already-available input, so the squasher sees one large batch instead of many small ones.
 
   `default: true`
-
-### `--pipeline_queue_limit`
-  Pipeline queue max length. The server will stop reading from the client socket once its pipeline queue crosses this limit, and will resume once it processes excessive requests. This is to prevent OOM states. Users of huge pipeline sizes may require increasing this limit to prevent the risk of deadlocking. See https://github.com/dragonflydb/dragonfly/discussions/3997 for details.
-
-  `default: 10000`
 
 ### `--pipeline_squash_limit`
   Limit on the size of a squashed pipeline.
@@ -1093,9 +1102,9 @@ flags which include specified substring in either in the name, description or pa
   `default: ""`
 
 ### `--replica_delete_expired`
-  If true, replicas proactively delete expired keys on the read path.
+  If true, replicas proactively delete expired keys on the read path. A lagging replica can then delete a key whose TTL the master already extended.
 
-  `default: true`
+  `default: false`
 
 ### `--replica_priority`
   Published by info command for sentinel to pick replica based on score during a failover.
@@ -1146,6 +1155,26 @@ flags which include specified substring in either in the name, description or pa
   Percentage of guaranteed cpu time for background fibers.
 
   `default: 5`
+
+### `--scheduler_poll_min_usec`
+  If greater than 0, a fiber that switches out at least this many microseconds after the dispatcher last polled switches to the dispatcher, which ends the round and polls, if remote wakes or tasks are waiting, or if enough I/O events are waiting (see `scheduler_poll_min_events` and `scheduler_poll_max_usec`). Queued I/O requests are flushed from the current fiber at most once per this interval. A value of 0 disables both behaviors.
+
+  `default: 0`
+
+### `--scheduler_poll_min_events`
+  With `scheduler_poll_min_usec`, this many I/O events end the round once the minimum polling interval has passed since the dispatcher last polled.
+
+  `default: 16`
+
+### `--scheduler_poll_max_usec`
+  With `scheduler_poll_min_usec`, one I/O event ends the round once this many microseconds have passed since the dispatcher last polled.
+
+  `default: 200`
+
+### `--MAXSEARCHRESULTS`
+  Maximum number of results from `FT.SEARCH`.
+
+  `default: 1000000`
 
 ### `--search_query_string_bytes`
   Maximum number of bytes in search query string.
@@ -1262,11 +1291,6 @@ flags which include specified substring in either in the name, description or pa
 
   `default: 96`
 
-### `--disable_scope_based_mem_track`
-  Turn off scope-based memory metrics.
-
-  `default: false`
-
 ### `--unlink_experimental_async`
   If true, runs unlink command asynchronously.
 
@@ -1291,6 +1315,11 @@ flags which include specified substring in either in the name, description or pa
   Use range tree for numeric index. If false, use a simple implementation with btree_set. Range tree is more memory efficient and faster for range queries, but slower for single value queries.
 
   `default: true`
+
+### `--use_oah_map`
+  If true, store HASH values in OAHMap instead of StringMap.
+
+  `default: false`
 
 ### `--use_oah_set`
   If true, store SET values in OAHSet instead of StringSet.

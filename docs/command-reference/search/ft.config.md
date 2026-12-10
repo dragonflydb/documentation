@@ -11,7 +11,7 @@ description: Configure search engine at runtime
     FT.CONFIG HELP [option]
 
 **Time complexity:** O(1)
-**ACL categories:** @ft_search, @admin, @dangerous, @slow
+**ACL categories:** @ft_search, @admin
 
 ## Description
 
@@ -54,9 +54,10 @@ DragonflyDB supports the following search configuration parameters:
 
 ## Return
 
-- `FT.CONFIG GET` returns an array with parameter names and their values in MAP format.
+- `FT.CONFIG GET` returns an array with one `[name, value]` array for each parameter. With RESP3, it returns a map of parameter names to values.
 - `FT.CONFIG SET` returns a simple string reply `OK` if executed correctly, or an error reply otherwise.
 - `FT.CONFIG HELP` returns an array of arrays, where each inner array contains 5 elements: parameter name, the string "Description", parameter description, the string "Value", and current value.
+  With RESP3, it returns a map in which each parameter name maps to a map with `Description` and `Value`.
 
 ## Examples
 
@@ -65,10 +66,10 @@ DragonflyDB supports the following search configuration parameters:
 
 ```bash
 dragonfly> FT.CONFIG GET *
-1) "MAXSEARCHRESULTS"
-2) "1000000"
-3) "search.query-string-bytes"
-4) "10240"
+1) 1) "MAXSEARCHRESULTS"
+   2) "1000000"
+2) 1) "search.query-string-bytes"
+   2) "10240"
 ```
 </details>
 
@@ -86,11 +87,11 @@ OK
 
 ```bash
 dragonfly> FT.CONFIG HELP MAXSEARCHRESULTS
-1) "MAXSEARCHRESULTS"
-2) "Description"
-3) "Maximum number of results from ft.search command"
-4) "Value"
-5) "500000"
+1) 1) "MAXSEARCHRESULTS"
+   2) "Description"
+   3) "Maximum number of results from ft.search command"
+   4) "Value"
+   5) "500000"
 ```
 </details>
 
@@ -99,8 +100,8 @@ dragonfly> FT.CONFIG HELP MAXSEARCHRESULTS
 
 ```bash
 dragonfly> FT.CONFIG GET search.query-string-bytes
-1) "search.query-string-bytes"
-2) "10240"
+1) 1) "search.query-string-bytes"
+   2) "10240"
 ```
 </details>
 
@@ -122,12 +123,12 @@ dragonfly> FT.CONFIG HELP *
    2) "Description"
    3) "Maximum number of results from ft.search command"
    4) "Value"
-   5) "1000000"
+   5) "500000"
 2) 1) "search_query_string_bytes"
    2) "Description"
    3) "Maximum number of bytes in search query string"
    4) "Value"
-   5) "10240"
+   5) "20480"
 ```
 </details>
 

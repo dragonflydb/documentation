@@ -50,7 +50,7 @@ dragonfly> TOPK.ADD pageviews /home /home /home /pricing /pricing /about /docs
 3) (nil)
 4) (nil)
 5) (nil)
-6) (nil)
+6) "/pricing"
 7) (nil)
 dragonfly> TOPK.LIST pageviews
 1) "/about"

@@ -46,7 +46,7 @@ dragonfly> ZADD numbers 1 one 2 two 3 three 4 four
 
 # Returns a single random member.
 dragonfly> ZRANDMEMBER numbers
-1) "one"
+"one"
 
 # Return multiple random members.
 dragonfly> ZRANDMEMBER numbers 2
@@ -68,7 +68,7 @@ dragonfly> ZRANDMEMBER numbers 3 WITHSCORES
 5) "four"
 6) "4"
 
-# Return nil or an empry array on non-existent keys.
+# Return nil or an empty array on non-existent keys.
 dragonfly> ZRANDMEMBER non-existent
 (nil)
 

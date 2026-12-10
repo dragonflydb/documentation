@@ -120,7 +120,7 @@ dragonfly> SET mykey "updated" GET
 Set an expiration as a specific Unix timestamp, instead of after a relative period:
 
 ```shell
-dragonfly> SET mykey "expiring_soon" EXAT 1700000000
+dragonfly> SET mykey "expiring_soon" EXAT 2000000000
 OK
 dragonfly> TTL mykey
 (integer) 123456789  # TTL is based on the current time and the specified timestamp.

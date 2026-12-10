@@ -56,7 +56,7 @@ dragonfly> XREADGROUP GROUP mygroup consumer-1 COUNT 1 STREAMS mystream >
             2) "value1"
 
 # Get information about consumers in the consumer group.
-# The output shows the consumer name, pending message count, and idle time.
+# The output shows the consumer name, pending message count, idle time, and inactive time.
 dragonfly> XINFO CONSUMERS mystream mygroup
 1) 1) "name"
    2) "consumer-1"
@@ -64,6 +64,8 @@ dragonfly> XINFO CONSUMERS mystream mygroup
    4) (integer) 1
    5) "idle"
    6) (integer) 5000 # Idle time in milliseconds.
+   7) "inactive"
+   8) (integer) 5000 # Time in milliseconds since the last successful read or claim.
 
 # Read from the stream using consumer-2.
 dragonfly> XREADGROUP GROUP mygroup consumer-2 COUNT 1 STREAMS mystream >
@@ -81,12 +83,16 @@ dragonfly> XINFO CONSUMERS mystream mygroup
    4) (integer) 1
    5) "idle"
    6) (integer) 50000 # Idle time in milliseconds.
+   7) "inactive"
+   8) (integer) 50000 # Time in milliseconds since the last successful read or claim.
 2) 1) "name"
    2) "consumer-2"
    3) "pending"
    4) (integer) 1
    5) "idle"
    6) (integer) 5000 # Idle time in milliseconds.
+   7) "inactive"
+   8) (integer) 5000 # Time in milliseconds since the last successful read or claim.
 ```
 
 ## Best Practices

@@ -10,7 +10,7 @@ description: Returns a list of all existing indexes
 
 **Time complexity:** O(1)
 
-**ACL categories:** @ft_search, @slow
+**ACL categories:** @ft_search, @slow, @admin
 
 ## Description
 
@@ -21,7 +21,7 @@ In the future, a `SCAN` type of command will be added for use when a database co
 
 ## Return
 
-[Array reply](https://valkey.io/topics/protocol/#arrays) with index names.
+[Array reply](https://valkey.io/topics/protocol/#arrays) with index names. With RESP3, the names are returned as a set reply.
 
 ## Examples
 

@@ -22,7 +22,7 @@ description: Runs a hybrid search that combines a full-text query with vector si
 
 **Time complexity:** O(N) to run the text query (N = documents matching the query) plus O(K) for the vector search (K = candidates examined), and O(M·log(M)) to merge and rank the combined set of M unique candidates.
 
-**ACL categories:** @ft_search, @slow
+**ACL categories:** @ft_search, @read
 
 ## Description
 
@@ -33,7 +33,7 @@ The command has two mandatory parts:
 - a `SEARCH` clause that runs a normal full-text query (the same query syntax as [`FT.SEARCH`](./ft.search.md)); and
 - a `VSIM` clause that runs a vector search (`KNN` nearest-neighbor or `RANGE`) against a vector field.
 
-The two result sets are then merged with a `COMBINE` strategy: **Reciprocal Rank Fusion (`RRF`, the default)** or a weighted **`LINEAR`** combination of the normalized scores.
+The two result sets are then merged with a `COMBINE` strategy: **Reciprocal Rank Fusion (`RRF`, the default)** or a weighted **`LINEAR`** combination of the text score and the vector similarity.
 
 `FT.HYBRID` is a Dragonfly-specific extension.
 
@@ -98,7 +98,7 @@ merges the two rankings with Reciprocal Rank Fusion — this is the **default** 
 <details open>
 <summary><code>COMBINE LINEAR [nargs] [ALPHA alpha] [BETA beta] [YIELD_SCORE_AS name]</code></summary>
 
-merges the two rankings as a weighted sum of the min-max-normalized scores: `ALPHA` weights the text score and `BETA` weights the vector similarity (both default `0.5`). `nargs` is the number of arguments in the block.
+merges the two rankings as a weighted sum of the two scores: `ALPHA` weights the text score and `BETA` weights the vector similarity (both default `0.5`). A document that is missing from one of the two result sets gets `0` for that score. `nargs` is the number of arguments in the block.
 </details>
 
 <details open>
@@ -132,11 +132,17 @@ The combined score is computed by the active `COMBINE` method (`RRF` by default,
 
 ## Examples
 
-First, create an index with a TEXT field and a VECTOR field, and add a few documents (each `vec` field holds a binary FLOAT32 vector):
+First, create an index with a TEXT field and a VECTOR field, and add a few documents (each `vec` field holds a binary FLOAT32 vector: `[1.0, 0.0]`, `[0.9, 0.1]`, and `[0.0, 1.0]`):
 
 ``` bash
 dragonfly> FT.CREATE idx ON HASH PREFIX 1 doc: SCHEMA title TEXT vec VECTOR FLAT 6 TYPE FLOAT32 DIM 2 DISTANCE_METRIC L2
 OK
+dragonfly> HSET doc:1 title "red running shoes" vec "\x00\x00\x80?\x00\x00\x00\x00"
+(integer) 2
+dragonfly> HSET doc:2 title "blue running shoes" vec "fff?\xcd\xcc\xcc="
+(integer) 2
+dragonfly> HSET doc:3 title "red dress" vec "\x00\x00\x00\x00\x00\x00\x80?"
+(integer) 2
 ```
 
 <details open>
@@ -210,7 +216,7 @@ dragonfly> FT.HYBRID idx SEARCH "running" YIELD_SCORE_AS tscore VSIM @vec $q KNN
 <details open>
 <summary><b>Weighted linear combination</b></summary>
 
-Use a `LINEAR` combination that weights the text score at `0.7` and the vector similarity at `0.3`. Scores are min-max normalized before weighting, so the best match scores `1` and the worst scores `0`.
+Use a `LINEAR` combination that weights the text score at `0.7` and the vector similarity at `0.3`. With the scores of the previous example, `doc:1` gets `0.7 × 0.426395 + 0.3 × 1`, and `doc:3`, which does not match the text query, gets `0.3 × 0.333333`.
 
 ``` bash
 dragonfly> FT.HYBRID idx SEARCH "running" VSIM @vec $q KNN 3 COMBINE LINEAR 4 ALPHA 0.7 BETA 0.3 PARAMS 2 q "\x00\x00\x80?\x00\x00\x00\x00"
@@ -220,15 +226,15 @@ dragonfly> FT.HYBRID idx SEARCH "running" VSIM @vec $q KNN 3 COMBINE LINEAR 4 AL
 4) 1) 1) "__key"
       2) "doc:1"
       3) "__score"
-      4) "1"
+      4) "0.598477"
    2) 1) "__key"
       2) "doc:2"
       3) "__score"
-      4) "0.97"
+      4) "0.592594"
    3) 1) "__key"
       2) "doc:3"
       3) "__score"
-      4) "0"
+      4) "0.1"
 5) "warnings"
 6) (empty array)
 7) "execution_time"

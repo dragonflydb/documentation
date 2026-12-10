@@ -35,18 +35,18 @@ ZINTER numkeys key [key ...]
   - `SUM`: Adds the scores (this is the default behavior).
   - `MIN`: Takes the minimum score across the sets.
   - `MAX`: Takes the maximum score across the sets.
-- `WITHSCORE` (optional): If specified, the command returns the score of each element along with the element itself.
+- `WITHSCORES` (optional): If specified, the command returns the score of each element along with the element itself.
 
 ## Return Values
 
-- [Array reply](https://valkey.io/topics/protocol/#arrays) the result of the intersection.
-- If `WITHSCORES` is provided, the array contains each element followed by its score.
+- [Array reply](https://valkey.io/topics/protocol/#arrays) containing the result of the intersection.
+- If `WITHSCORES` is provided, RESP2 returns an array alternating between elements and scores, while RESP3 returns an array of element-score pairs.
 
 ## Code Examples
 
 See [`ZINTERSTORE`](./zinterstore.md) command for more detailed explanation of optional parameters.
 
-### Using `WITHSCORE` Option
+### Using `WITHSCORES` Option
 
 ```shell
 dragonfly> ZADD zset1 1 a 2 b
@@ -57,7 +57,7 @@ dragonfly> ZADD zset2 2 a 3 b
 
 dragonfly> ZINTER 2 zset1 zset2 WITHSCORES
 1) "a"
-2) (double) 3  # Score: (1 + 2) = 2
+2) "3"  # Score: (1 + 2) = 3
 3) "b"
-4) (double) 5  # Score: (2 + 3) = 5
+4) "5"  # Score: (2 + 3) = 5
 ```

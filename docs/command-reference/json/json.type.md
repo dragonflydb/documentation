@@ -53,7 +53,7 @@ dragonfly> JSON.TYPE doc $..a
 1) "integer"
 2) "boolean"
 dragonfly> JSON.TYPE doc $..dummy
-(nil)
+(empty array)
 ```
 
 ## See also

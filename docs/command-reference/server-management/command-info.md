@@ -10,17 +10,17 @@ import PageTitle from '@site/src/components/PageTitle';
 
 ## Syntax
 
-    COMMAND INFO command-name
+    COMMAND INFO command-name [command-name ...]
 
 **Time complexity:** O(1)
 
 **ACL categories:** @slow, @connection
 
-Returns information about a specific Dragonfly command.
+Returns information about the specified Dragonfly commands.
 
-This is a focused variant of `COMMAND` that returns details for a single command name.
+This is a focused variant of `COMMAND` that returns details only for the given command names.
 
-The reply format matches one entry of the `COMMAND` output:
+Each element of the reply matches one entry of the `COMMAND` output:
 
 1. Name
 2. Arity
@@ -32,7 +32,7 @@ The reply format matches one entry of the `COMMAND` output:
 
 ## Return
 
-[Array reply](https://valkey.io/topics/protocol/#arrays): a single-element nested array describing the command, or a [null reply](https://valkey.io/topics/protocol/#nulls) if the command does not exist.
+[Array reply](https://valkey.io/topics/protocol/#arrays): a nested array with one element for each given command name, in the same order. If a command does not exist, its element is a [null reply](https://valkey.io/topics/protocol/#nulls).
 
 ## Examples
 
@@ -52,7 +52,7 @@ dragonfly> COMMAND INFO GET
 
 ```shell
 dragonfly> COMMAND INFO UNKNOWN_COMMAND
-(nil)
+1) (nil)
 ```
 
 ## Tips

@@ -19,12 +19,12 @@ Each line consists of the username, followed by their status (ON/OFF), a 15-char
 
 ## Return
 
-[Array reply](https://valkey.io/topics/protocol/#arrays): An array of strings. 
+[Array reply](https://valkey.io/topics/protocol/#arrays): An array of strings.
 
 ## Examples
 
 ```shell
 dragonfly> ACL LIST
-1) "user george on #9f86d081884c7d resetchannels +@admin +@fast"
-2) "user default on nopass ~* &* +@all"
+1) "user george on #9f86d081884c7d6 resetchannels -@all +@admin +@fast $all"
+2) "user default on nopass ~* &* +@all $all"
 ```
