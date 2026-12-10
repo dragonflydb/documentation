@@ -33,7 +33,8 @@ Output JSON shape (top level):
         "commands":        { "BITCOUNT": {arity, flags, ...}, ... },
         "acl_categories":  { "@read": ["GET","MGET",...], ... },
         "command_acl":     { "GET": ["@read","@string","@fast"], ... },
-        "flags":           { "tiered_storage_write_depth": {default,desc,group}, ... },
+        "flags":           { "tiered_storage_write_depth": {default,description,type,group}, ... },
+                           # plus "current" for a flag --helpfull prints with `currently: X;`
         "info_sections":   ["Server","Clients",...]
       }
     }
@@ -229,13 +230,17 @@ def capture_config(r: redis.Redis) -> dict:
 
 # --- --helpfull parser --------------------------------------------------------
 
-_FLAG_START_RE = re.compile(r"^\s+--([a-z][a-z0-9_]*)\s+\(")
 _FLAGS_FROM_RE = re.compile(r"^\s*Flags from\s+(.+?):\s*$")
+# A flag name is a C++ identifier: `--MAXSEARCHRESULTS` is a flag like any other.
+_FLAG_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+_FLAG_LINE_RE = re.compile(rf"^(?P<indent>[ \t]+)--(?P<name>{_FLAG_NAME})(?![A-Za-z0-9_])")
 _FLAG_BODY_RE = re.compile(
-    r"^--(?P<name>[a-z][a-z0-9_]*)\s*"
+    rf"^--(?P<name>{_FLAG_NAME})\s*"
     r"\((?P<desc>.*?)\)\s*;?\s*"
     r"(?:type:\s*(?P<type>\S+);?\s*)?"
-    r"default:\s*(?P<default>.*?);?\s*$",
+    r"default:\s*(?P<default>.*?)"
+    # Printed only for a flag whose value was changed before the help was printed.
+    r"(?:;\s*currently:\s*(?P<current>.*?))?;?\s*$",
     re.DOTALL,
 )
 
@@ -243,13 +248,31 @@ _FLAG_BODY_RE = re.compile(
 def parse_helpfull(text: str) -> dict:
     """Parse `dragonfly --helpfull` output into {flag: {default, description, type, group}}.
 
-    Handles multi-line description blocks and ANSI color codes around filenames.
+    abseil prints a flag as `    --name (help); default: X;` under the
+    `  Flags from <file>:` header of its file and wraps it at 80 columns, with the
+    wrapped lines indented further. A wrapped line can begin with the name of
+    another flag (`      --aof_rewrite_min_size. 0 disables ...`), so an entry is
+    told from a wrapped line by its indentation, not by its text.
+
+    Raises RuntimeError for an entry it cannot parse: flags_sync deletes the
+    section of every flag the facts do not list and never adds a section for a
+    flag they lack, so a skipped entry must not go unnoticed.
     """
     text = ANSI_RE.sub("", text)
     lines = text.split("\n")
+    first_group = next((i for i, line in enumerate(lines) if _FLAGS_FROM_RE.match(line)),
+                       len(lines))
+    entry_indent = min((len(m.group("indent"))
+                        for m in map(_FLAG_LINE_RE.match, lines[first_group:]) if m), default=0)
+
+    def entry_name(line: str) -> str | None:
+        m = _FLAG_LINE_RE.match(line)
+        return m.group("name") if m and len(m.group("indent")) == entry_indent else None
+
     flags: dict[str, dict] = {}
+    unparsed: list[str] = []
     current_group: str | None = None
-    i = 0
+    i = first_group
     while i < len(lines):
         line = lines[i]
         m = _FLAGS_FROM_RE.match(line)
@@ -257,39 +280,39 @@ def parse_helpfull(text: str) -> dict:
             current_group = m.group(1).strip()
             i += 1
             continue
-        if _FLAG_START_RE.match(line):
-            block = [line.strip()]
+        name = entry_name(line)
+        if name is None:
             i += 1
-            while i < len(lines):
-                nxt = lines[i]
-                if _FLAG_START_RE.match(nxt) or _FLAGS_FROM_RE.match(nxt):
-                    break
-                if nxt.strip() == "":
-                    # Two empty lines in a row = end of block
-                    if i + 1 < len(lines) and lines[i + 1].strip() == "":
-                        break
-                    i += 1
-                    continue
-                block.append(nxt.strip())
-                # Block typically ends on a line containing "default: ...;"
-                if re.search(r"\bdefault:\s*[^;]*;\s*$", nxt):
-                    i += 1
-                    break
-                i += 1
-            joined = " ".join(block)
-            mb = _FLAG_BODY_RE.match(joined)
-            if mb:
-                desc = re.sub(r"\s+", " ", mb.group("desc")).strip()
-                default = mb.group("default").rstrip(";").strip()
-                ftype = (mb.group("type") or "").strip().rstrip(";") or None
-                flags[mb.group("name")] = {
-                    "default": default,
-                    "description": desc,
-                    "type": ftype,
-                    "group": current_group,
-                }
             continue
+        block = [line.strip()]
         i += 1
+        while i < len(lines):
+            nxt = lines[i]
+            if entry_name(nxt) or _FLAGS_FROM_RE.match(nxt):
+                break
+            # The text after the last flag is not indented.
+            if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= entry_indent:
+                break
+            if nxt.strip():
+                block.append(nxt.strip())
+            i += 1
+        mb = _FLAG_BODY_RE.match(" ".join(block))
+        if not mb:
+            unparsed.append(name)
+            continue
+        flags[name] = {
+            "default": mb.group("default").rstrip(";").strip(),
+            "description": re.sub(r"\s+", " ", mb.group("desc")).strip(),
+            "type": (mb.group("type") or "").strip().rstrip(";") or None,
+            "group": current_group,
+        }
+        if mb.group("current") is not None:
+            flags[name]["current"] = mb.group("current").rstrip(";").strip()
+    if unparsed:
+        raise RuntimeError(
+            f"cannot parse {len(unparsed)} flag(s) of `dragonfly --helpfull`: "
+            f"{', '.join('--' + n for n in unparsed)}. Update parse_helpfull(): facts "
+            f"without these flags would make flags_sync drop or never add their sections")
     return dict(sorted(flags.items()))
 
 

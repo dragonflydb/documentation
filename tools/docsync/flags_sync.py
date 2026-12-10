@@ -93,8 +93,10 @@ DRAGONFLY_IMAGE = "docker.dragonflydb.io/dragonflydb/dragonfly"
 MODEL = configured_model()
 MAX_TOKENS = 64000
 
+# A flag name is a C++ identifier: `--MAXSEARCHRESULTS` is a flag like any other.
+FLAG_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 SECTION_RE = re.compile(
-    r"^###[ \t]+`--(?P<name>[a-z][a-z0-9_]*)`[ \t]*\n"
+    rf"^###[ \t]+`--(?P<name>{FLAG_NAME})`[ \t]*\n"
     r"(?P<body>.*?)(?=^###[ \t]+`--|\Z)",
     re.DOTALL | re.MULTILINE,
 )
@@ -497,8 +499,10 @@ def load_or_capture_source(args: argparse.Namespace, target_names: set[str],
                            groups: dict[str, str | None] | None = None) -> dict[str, dict]:
     """Source facts for the commit the server facts came from.
 
-    The cache records the commit it was parsed at and is reused only while that
-    still is the tag's commit (the facts' commit, else the tag upstream).
+    The cache records the commit it was parsed at and the flags it was parsed
+    for. It is reused only while that still is the tag's commit (the facts'
+    commit, else the tag upstream) and it covers every flag in `target_names`:
+    facts re-captured at the same commit can list a flag the cache never saw.
     """
     cache = SOURCE_DIR / f"{args.tag}.json"
     if facts_commit is None:
@@ -513,10 +517,20 @@ def load_or_capture_source(args: argparse.Namespace, target_names: set[str],
             print(f"  cached source facts come from parser version {cached.get('parser') or 1}, "
                   f"current is {SOURCE_PARSER_VERSION}; re-parsing")
         elif commit and (expected is None or commit == expected):
-            print(f"  using cached source facts: {cache.relative_to(REPO_ROOT)} "
-                  f"(Dragonfly {dfly_refs.short(commit)})")
-            # Cache covers all flags; intersect with current targets
-            return {n: cached["flags"][n] for n in target_names if n in cached["flags"]}
+            # The cache holds the declarations of the flags it was parsed for only.
+            targets = cached.get("targets")
+            unseen = sorted(target_names - set(targets or []))
+            if not unseen:
+                print(f"  using cached source facts: {cache.relative_to(REPO_ROOT)} "
+                      f"(Dragonfly {dfly_refs.short(commit)})")
+                return {n: cached["flags"][n] for n in target_names if n in cached["flags"]}
+            if targets is None:
+                print("  cached source facts do not record the flags they were parsed for; "
+                      "re-parsing")
+            else:
+                print(f"  cached source facts were not parsed for {len(unseen)} of the server's "
+                      f"flags ({', '.join('--' + n for n in unseen[:5])}"
+                      f"{', ...' if len(unseen) > 5 else ''}); re-parsing")
         else:
             print(f"  cached source facts are from {dfly_refs.short(commit)}, "
                   f"expected {dfly_refs.short(expected)}; re-parsing")
@@ -527,7 +541,7 @@ def load_or_capture_source(args: argparse.Namespace, target_names: set[str],
     tmp = cache.with_suffix(cache.suffix + ".tmp")
     tmp.write_text(
         json.dumps({"tag": args.tag, "commit": commit, "parser": SOURCE_PARSER_VERSION,
-                    "flags": facts},
+                    "targets": sorted(target_names), "flags": facts},
                    indent=2, sort_keys=True, ensure_ascii=False),
         encoding="utf-8",
     )
@@ -676,11 +690,16 @@ Hard rules:
      answer, so edits there are discarded. Do not rewrite for style.
   4. For flags in `flags_to_add`: write a clear, neutral description using
      `--helpfull` text + `source_facts.comments`. Do not invent capabilities
-     beyond what those texts say.
+     beyond what those texts say. Stay close to the help text: keep each of
+     its statements, and keep every condition ("if ...", "when ...",
+     "once ...") on the action it limits. Splitting a sentence must not turn
+     a conditional action into an unconditional one.
   5. Preserve every non-flag piece (intro paragraphs, headings, examples).
   6. Section ordering: keep already-present flags in their current positions.
      Place newly-added flags near related flags (by `group`) when an obvious
-     anchor exists; otherwise at the end of `## Available Flags`.
+     anchor exists; otherwise at the end of `## Available Flags`. The lists
+     and dicts you receive are sorted by name: that order is not the page's.
+     Never put a new section above the first existing one.
   7. Each flag MUST appear EXACTLY ONCE. Do NOT emit "see above" stubs,
      consolidated index sections, or any duplicate `### `--<name>`` headers.
      The output is parsed by counting `### `--name`` occurrences; two for
@@ -792,7 +811,7 @@ def repair_stub_sections(
 
 
 _LENIENT_HEADER_RE = re.compile(
-    r"^###[ \t]+`--(?P<name>[a-z][a-z0-9_]*)`[^\n]*\n",
+    rf"^###[ \t]+`--(?P<name>{FLAG_NAME})`[^\n]*\n",
     re.MULTILINE,
 )
 
@@ -880,14 +899,18 @@ def restore_missing_sections(
 
 
 def merge_polish(mech_text: str, polished: str,
-                 editable: set[str]) -> tuple[str, list[str], list[str]]:
+                 editable: set[str]) -> tuple[str, list[str], list[str], list[str]]:
     """Rebuild the page from `mech_text` and take from `polished` only the
     bodies of `editable` sections and the sections it adds; a new section goes
-    after the section that precedes it in `polished`. Everything else keeps the
-    bytes of the mechanical pass. Returns (text, discarded edits, added)."""
+    after the section that precedes it in `polished`. A new section that
+    `polished` puts above every existing one goes to the end of the page, the
+    prompt's default place for a new flag: on the v2.2.0 run the model put
+    `--MAXSEARCHRESULTS`, the first name of its sorted input, above `--port`.
+    Everything else keeps the bytes of the mechanical pass.
+    Returns (text, discarded edits, added, added sections moved to the end)."""
     mech = list(SECTION_RE.finditer(mech_text))
     if not mech:
-        return mech_text, [], []
+        return mech_text, [], [], []
     pol_matches = list(SECTION_RE.finditer(polished))
     pol = {m.group("name"): m.group("body") for m in pol_matches}
     pol_order = [m.group("name") for m in pol_matches]
@@ -896,19 +919,26 @@ def merge_polish(mech_text: str, polished: str,
     discarded: list[str] = []
     for m in mech:
         name, body = m.group("name"), m.group("body")
-        if name in pol and pol[name] != body:
+        # The blank lines after a section depend on what follows it, not on its text.
+        if name in pol and pol[name].rstrip("\n") != body.rstrip("\n"):
             if name in editable:
                 body = pol[name]
             else:
                 discarded.append(name)
         entries.append([name, mech_text[m.start():m.start("body")], body])
     added: list[str] = []
+    moved: list[str] = []
     for i, name in enumerate(pol_order):
         if name in mech_names:
             continue
         placed = {e[0] for e in entries}
         anchor = next((p for p in reversed(pol_order[:i]) if p in placed), None)
-        pos = 0 if anchor is None else next(k for k, e in enumerate(entries) if e[0] == anchor) + 1
+        if anchor is None or anchor in moved:
+            # No existing section precedes it in `polished`.
+            pos = len(entries)
+            moved.append(name)
+        else:
+            pos = next(k for k, e in enumerate(entries) if e[0] == anchor) + 1
         entries.insert(pos, [name, f"### `--{name}`\n", pol[name]])
         added.append(name)
     rewritten = set(added) | {n for n in editable if n in pol}
@@ -922,7 +952,16 @@ def merge_polish(mech_text: str, polished: str,
         elif last and not body.endswith("\n"):
             body += "\n"
         parts.append(header + body)
-    return "".join(parts), discarded, added
+    return "".join(parts), discarded, added, moved
+
+
+def section_place(names: list[str], k: int) -> str:
+    """Where section `k` sits among the page's sections `names`, for the report."""
+    if k == 0:
+        return "first on the page" + (f", before --{names[1]}" if len(names) > 1 else "")
+    if k == len(names) - 1:
+        return f"last on the page, after --{names[k - 1]}"
+    return f"after --{names[k - 1]}, before --{names[k + 1]}"
 
 
 def help_text_changes(sections: dict[str, "FlagSection"], current: dict[str, dict],
@@ -947,7 +986,7 @@ def validate_polish(
     # Duplicate-section detection has to run on the raw text — parse_sections
     # collapses duplicates (last one wins) so it cannot tell us by itself.
     head_counts: dict[str, int] = {}
-    for n in re.findall(r"^###\s+`--([a-z][a-z0-9_]*)`", polished, re.MULTILINE):
+    for n in re.findall(rf"^###\s+`--({FLAG_NAME})`", polished, re.MULTILINE):
         head_counts[n] = head_counts.get(n, 0) + 1
     dupes = sorted(n for n, c in head_counts.items() if c > 1)
     if dupes:
@@ -1001,6 +1040,7 @@ def print_report(
     help_updates: list[str] | None = None,
     polish_discarded: list[str] | None = None,
     pending_enum: set[str] | None = None,
+    written: list[tuple[str, str, str, str | None]] | None = None,
 ) -> int:
     print("")
     print("Ground truth:")
@@ -1064,6 +1104,19 @@ def print_report(
                   f"rewrote but was not allowed to change: "
                   f"{', '.join('--' + n for n in polish_discarded[:10])}"
                   f"{' ...' if len(polish_discarded) > 10 else ''}")
+        if written:
+            # Nothing checks the wording or the place of a new section: a reworded
+            # sentence can say something else, and the model chooses the neighbours.
+            print(f"\n=== Sections written by the LLM ({len(written)}) — compare each with "
+                  f"the server's help text, check where a new one was placed ===")
+            for name, help_text, body, place in written:
+                print(f"  --{name}")
+                if place:
+                    print(f"    new:  {place}")
+                print(f"    help: {help_text}")
+                lines = [line.strip() for line in body.splitlines() if line.strip()]
+                for k, line in enumerate(lines):
+                    print(f"    {'page:' if k == 0 else '     '} {line}")
 
     failed = 0
 
@@ -1191,6 +1244,7 @@ def main() -> int:
     editable = (set(mech.missing_from_doc) | {n for n, _, _ in pending_enum}
                 | {u["flag"] for u in help_updates})
     polish_discarded: list[str] = []
+    polish_moved: list[str] = []
 
     will_run_llm = (
         not args.no_llm
@@ -1292,7 +1346,7 @@ def main() -> int:
                             f"auto-restored {len(restored)} missing section(s) "
                             f"from input: {sorted(set(restored))}"
                         )
-                    polished, polish_discarded, _added = merge_polish(
+                    polished, polish_discarded, _added, polish_moved = merge_polish(
                         mech_text, polished, editable)
                     enum_keep_int = {n: doc for (n, doc, _) in mech.deferred_enum}
                     polish_validation_errors = validate_polish(
@@ -1312,6 +1366,21 @@ def main() -> int:
     if not args.dry_run:
         FLAGS_PAGE.write_text(final_text, encoding="utf-8")
 
+    written: list[tuple[str, str, str, str | None]] = []
+    if polish_changed_flags:
+        final_sections = parse_sections(final_text)
+        names = list(final_sections)
+        for k, n in enumerate(names):
+            if n not in editable:
+                continue
+            place = None
+            if n in mech.missing_from_doc:
+                place = section_place(names, k)
+                if n in polish_moved:
+                    place += " (moved: the model put it above the first section)"
+            written.append((n, all_server_flags.get(n, {}).get("description", ""),
+                            final_sections[n].body, place))
+
     return print_report(
         raw_count=len(all_server_flags),
         user_count=len(user_facing_flags),
@@ -1325,6 +1394,7 @@ def main() -> int:
         help_updates=[u["flag"] for u in help_updates] if previous_flags is not None else None,
         polish_discarded=polish_discarded,
         pending_enum={n for n, _, _ in pending_enum},
+        written=written,
     )
 
 

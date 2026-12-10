@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools.docsync import flags_sync
@@ -89,6 +90,68 @@ class DryRunTests(unittest.TestCase):
         self.assertIn("--dry-run", out.getvalue())
 
 
+class PolishRunTests(unittest.TestCase):
+    INTRO = "# Flags\n\n## Available Flags\n\n"
+    PORT = "### `--port`\n  Redis port.\n\n  `default: 6379`\n\n"
+    BIND = "### `--bind`\n  Bind address.\n\n  `default: \"\"`\n"
+    ADDED = ("### `--MAXSEARCHRESULTS`\n  Maximum number of results that `FT.SEARCH` returns.\n\n"
+             "  `default: 1000000`\n")
+
+    def run_polish(self, markdown: str) -> tuple[int, str, str]:
+        """(exit code, page, report) of a run whose LLM answers `markdown`."""
+        usage = {"input_tokens": 1, "output_tokens": 1, "reasoning_tokens": 0,
+                 "response_status": "completed"}
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            root = Path(temporary_dir)
+            flags_page = root / "flags.md"
+            flags_page.write_text(self.INTRO + self.PORT + self.BIND)
+            facts = root / "facts.json"
+            facts.write_text(json.dumps({"tag": "v2.0.0", "meta": {}, "data": {"flags": {
+                "port": {"default": "6379", "description": "Redis port.", "type": None,
+                         "group": "server/main_service.cc"},
+                "bind": {"default": '""', "description": "Bind address.", "type": None,
+                         "group": "facade/dragonfly_listener.cc"},
+                "MAXSEARCHRESULTS": {
+                    "default": "1000000", "type": None, "group": "server/search/search_family.cc",
+                    "description": "Maximum number of results from ft.search command"},
+            }}}))
+            with (
+                patch.multiple(
+                    flags_sync, FLAGS_PAGE=flags_page, SOURCE_DIR=root / "source",
+                    create_client=lambda: SimpleNamespace(close=lambda: None),
+                    call_llm=lambda *_a, **_k: ({"markdown": markdown, "notes": []}, usage),
+                    load_or_capture_source=lambda *_a, **_k: {}),
+                patch.object(flags_sync.sys, "argv", ["flags_sync.py", "--facts", str(facts)]),
+                patch.dict(flags_sync.os.environ, {"OPENAI_API_KEY": "test"}),
+                redirect_stdout(io.StringIO()) as out,
+            ):
+                code = flags_sync.main()
+            return code, flags_page.read_text(), out.getvalue()
+
+    def test_new_flag_is_added_and_reported_next_to_its_help_text(self) -> None:
+        polished = self.INTRO + self.PORT + self.ADDED + "\n" + self.BIND
+        code, page, report = self.run_polish(polished)
+        self.assertEqual((code, page), (0, polished))
+        self.assertIn("LLM polish: applied\n  refreshed 1 flag section(s)\n", report)
+        self.assertIn("=== Sections written by the LLM (1) — compare each with the server's "
+                      "help text, check where a new one was placed ===\n"
+                      "  --MAXSEARCHRESULTS\n"
+                      "    new:  after --port, before --bind\n"
+                      "    help: Maximum number of results from ft.search command\n"
+                      "    page: Maximum number of results that `FT.SEARCH` returns.\n"
+                      "          `default: 1000000`\n", report)
+        self.assertNotIn("kept the page's text", report)
+
+    def test_new_flag_the_model_put_first_goes_to_the_end_of_the_page(self) -> None:
+        code, page, report = self.run_polish(self.INTRO + self.ADDED + "\n" + self.PORT + self.BIND)
+        self.assertEqual(code, 0)
+        self.assertEqual(page, self.INTRO + self.PORT + self.BIND + "\n" + self.ADDED)
+        self.assertIn("  --MAXSEARCHRESULTS\n"
+                      "    new:  last on the page, after --bind (moved: the model put it above "
+                      "the first section)\n", report)
+        self.assertNotIn("kept the page's text", report)
+
+
 class MergePolishTests(unittest.TestCase):
     MECH = ("# Flags\n\nIntro.\n\n## Available Flags\n\n"
             "### `--alpha`\n  Alpha flag.\n\n  `default: 1`\n\n"
@@ -103,7 +166,9 @@ class MergePolishTests(unittest.TestCase):
                 "### `--gamma`\n  Gamma flag.\n\n  `default: 3`\n")
 
     def test_only_editable_and_new_sections_come_from_the_llm(self) -> None:
-        merged, discarded, added = flags_sync.merge_polish(self.MECH, self.polished(), {"beta", "beta_two"})
+        merged, discarded, added, moved = flags_sync.merge_polish(
+            self.MECH, self.polished(), {"beta", "beta_two"})
+        self.assertEqual(moved, [])
         self.assertIn("Intro.\n", merged)
         self.assertNotIn("Intro rewritten", merged)
         self.assertIn("  Alpha flag.\n", merged)
@@ -114,14 +179,61 @@ class MergePolishTests(unittest.TestCase):
         self.assertEqual(names, ["alpha", "beta", "beta_two", "gamma"])
 
     def test_unchanged_page_is_byte_identical(self) -> None:
-        merged, discarded, added = flags_sync.merge_polish(self.MECH, self.MECH, set())
-        self.assertEqual((merged, discarded, added), (self.MECH, [], []))
+        self.assertEqual(flags_sync.merge_polish(self.MECH, self.MECH, set()),
+                         (self.MECH, [], [], []))
 
     def test_new_section_after_the_last_one_keeps_spacing(self) -> None:
         polished = self.MECH + "\n### `--omega`\n  Last.\n\n  `default: 9`\n"
-        merged, _, added = flags_sync.merge_polish(self.MECH, polished, {"omega"})
-        self.assertEqual(added, ["omega"])
-        self.assertTrue(merged.endswith("  `default: 3`\n\n### `--omega`\n  Last.\n\n  `default: 9`\n"))
+        # `gamma` now ends with a blank line: that is not an edit of its text.
+        self.assertEqual(flags_sync.merge_polish(self.MECH, polished, {"omega"}),
+                         (polished, [], ["omega"], []))
+
+    def test_new_sections_above_the_first_one_go_to_the_end(self) -> None:
+        first = "### `--Aaa`\n  Sorts first.\n\n  `default: 1`\n\n"
+        second = "### `--aab`\n  Sorts second.\n\n  `default: 2`\n\n"
+        late = "### `--beta_two`\n  Placed by the model.\n\n  `default: 0`\n\n"
+        polished = (self.MECH.replace("### `--alpha`", first + second + "### `--alpha`")
+                    .replace("### `--gamma`", late + "### `--gamma`"))
+        merged, discarded, added, moved = flags_sync.merge_polish(
+            self.MECH, polished, {"Aaa", "aab", "beta_two"})
+        self.assertEqual(merged, self.MECH.replace("### `--gamma`", late + "### `--gamma`")
+                         + "\n" + first + second.rstrip("\n") + "\n")
+        self.assertEqual((discarded, added, moved), ([], ["Aaa", "aab", "beta_two"], ["Aaa", "aab"]))
+        self.assertEqual(list(flags_sync.parse_sections(merged)),
+                         ["alpha", "beta", "beta_two", "gamma", "Aaa", "aab"])
+
+    def test_section_place(self) -> None:
+        names = ["port", "bind", "dir"]
+        self.assertEqual([flags_sync.section_place(names, k) for k in range(3)],
+                         ["first on the page, before --bind", "after --port, before --dir",
+                          "last on the page, after --bind"])
+        self.assertEqual(flags_sync.section_place(["port"], 0), "first on the page")
+
+    def test_flag_names_with_capital_letters_are_sections(self) -> None:
+        page = self.MECH.replace(
+            "### `--gamma`",
+            "### `--MAXSEARCHRESULTS`\n  Limit.\n\n  `default: 1000000`\n\n### `--gamma`")
+        sections = flags_sync.parse_sections(page)
+        self.assertEqual(list(sections), ["alpha", "beta", "MAXSEARCHRESULTS", "gamma"])
+        self.assertEqual(sections["beta"].body, "  Beta flag.\n\n  `default: 2`\n\n")
+        self.assertEqual(sections["MAXSEARCHRESULTS"].default, "1000000")
+        server = {name: {"default": section.default, "group": "server/a.cc"}
+                  for name, section in sections.items()}
+
+        # A documented flag is neither missing nor obsolete, and a new one is merged.
+        text, mech = flags_sync.mechanical_pass(page, server, server)
+        self.assertEqual((text, mech.missing_from_doc, mech.removed_from_doc), (page, [], []))
+        _, mech = flags_sync.mechanical_pass(self.MECH, server, server)
+        self.assertEqual(mech.missing_from_doc, ["MAXSEARCHRESULTS"])
+        self.assertEqual(flags_sync.merge_polish(self.MECH, page, {"MAXSEARCHRESULTS"}),
+                         (page, [], ["MAXSEARCHRESULTS"], []))
+        self.assertEqual(flags_sync.validate_polish(page, server, set(server), {}), [])
+        duplicated = page + "\n### `--MAXSEARCHRESULTS`\n  Again.\n\n  `default: 1000000`\n"
+        self.assertIn("duplicate flag section(s): ['MAXSEARCHRESULTS']",
+                      flags_sync.validate_polish(duplicated, server, set(server), {}))
+        deduplicated, dropped = flags_sync.deduplicate_sections(duplicated)
+        self.assertEqual(dropped, ["MAXSEARCHRESULTS"])
+        self.assertEqual(list(flags_sync.parse_sections(deduplicated)), list(sections))
 
     def test_help_text_changes(self) -> None:
         sections = flags_sync.parse_sections(self.MECH)

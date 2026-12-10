@@ -283,6 +283,106 @@ class ReviewFailureTests(unittest.TestCase):
             self.assertIn("deterministic outputs were written", stderr.getvalue())
 
 
+class UnresolvedImplementationTests(unittest.TestCase):
+    """main() on a source tree: the table is written only when the handler
+    source of every registered command was found."""
+
+    PAGE = (
+        "# Command compatibility\n"
+        "\n"
+        "| Command Family | Command | Dragonfly Support | Details |\n"
+        "|:--|:--|:--|:--|\n"
+        '| <span class="family">String</span> | <span class="command">GET</span> | {support} | {details} |\n'
+        "\n"
+        "Verification: Dragonfly v2.1.0; Redis 8.6.4; modules: BF, CF, CMS, FT, JSON, TDIGEST, TOPK, TS.\n"
+    )
+    SUPPORTED = '<span class="support supported">Fully supported</span>'
+    PARTIAL = '<span class="support partial">Partially supported</span>'
+
+    def run_main(self, chain: str, support: str, details: str) -> SimpleNamespace:
+        temporary_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary_dir.cleanup)
+        root = Path(temporary_dir.name)
+        server = root / "dfly" / "src" / "server"
+        server.mkdir(parents=True)
+        (server / "string_family.cc").write_text(textwrap.dedent(
+            f"""
+            void CmdGet(CmdArgList args, CommandContext* cmd_cntx) {{
+              cmd_cntx->rb()->SendOk();
+            }}
+
+            void StringFamily::Register(CommandRegistry* registry) {{
+              *registry << CI{{"GET", CO::READONLY | CO::FAST, 2, 1, 1}}{chain};
+            }}
+            """), encoding="utf-8")
+        page = root / "compatibility.md"
+        page.write_text(self.PAGE.format(support=support, details=details), encoding="utf-8")
+        before = page.read_text(encoding="utf-8")
+        args = SimpleNamespace(
+            add_missing_rows=False, filter=[], limit=0, input=page, output=page,
+            progress_every=0, review=False, write_table=True,
+            dragonfly_ref="v2.2.0", redis_ref="8.6.4",
+        )
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            patch.multiple(
+                compat_sync,
+                add_cli_args=lambda: SimpleNamespace(parse_args=lambda: args),
+                REPO_ROOT=root,
+                COMPAT_GENERATED=root / "generated",
+                resolve_redis_source=lambda _args: root,
+                resolve_dragonfly_source=lambda _args: root / "dfly",
+                load_redis_specs_from_checkout=lambda _root: {
+                    "GET": compat_sync.RedisCommandSpec("GET", group="string", tokens=["EX"]),
+                },
+                resolve_module_sources=lambda _args: {},
+                load_module_specs=lambda _dirs: {"GET": compat_sync.RedisCommandSpec(
+                    "GET", group="string", tokens=["EX"])},
+                module_source_versions=lambda _dirs: {},
+                source_dir_commit=lambda _root: None,
+            ),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            code = compat_sync.main()
+        [artifacts] = (root / "generated").iterdir()
+        return SimpleNamespace(
+            code=code, before=before, page=page.read_text(encoding="utf-8"),
+            stdout=stdout.getvalue(), stderr=stderr.getvalue(),
+            tasks=json.loads((artifacts / "tasks.json").read_text())["tasks"],
+            draft=(artifacts / "draft_table.md").read_text(encoding="utf-8"),
+        )
+
+    def test_v2_2_0_registration_chain_is_assessed_and_written(self) -> None:
+        run = self.run_main(".SetAclCategories(kRead).HFUNC(Get)", self.SUPPORTED, "")
+
+        self.assertEqual(run.code, 0, run.stderr)
+        self.assertEqual(run.stderr, "")
+        # The handler body was read: it does not parse EX.
+        self.assertIn(f"| {self.PARTIAL} | Missing: EX. |", run.page)
+        self.assertIn("Verification: Dragonfly v2.2.0; Redis 8.6.4;", run.page)
+        self.assertEqual(run.page, run.draft)
+
+    def test_table_is_not_written_when_a_handler_source_is_not_found(self) -> None:
+        run = self.run_main(".SetCoroutine(&CmdGet)", self.PARTIAL, "Missing: EX.")
+
+        self.assertEqual(run.code, 2)
+        self.assertEqual(run.page, run.before)
+        self.assertIn("--write-table refused: handler source not found", run.stdout)
+        self.assertIn("ERROR: handler source not found for 1 registered command(s): GET.",
+                      run.stderr)
+        self.assertIn("the table was not written", run.stderr)
+        self.assertIn("tools/docsync/dfly_registry.py", run.stderr)
+        # The row is reported and keeps its curated label in the draft.
+        self.assertEqual(
+            [(task["type"], task["command"]) for task in run.tasks],
+            [("unresolved-implementation", "GET")],
+        )
+        self.assertIn(f"| {self.PARTIAL} | Missing: EX. |", run.draft)
+        self.assertIn("String / GET: Dragonfly registers GET, but its handler source was not "
+                      "found", run.stdout)
+
+
 class CuratedDetailsTests(unittest.TestCase):
     def apply(self, curated: tuple[str, str], derived: tuple[str, str]):
         row = compat_sync.CompatRow("Server", "MEMORY USAGE", curated[0], curated[1])
@@ -698,6 +798,217 @@ class DragonflySourceTests(unittest.TestCase):
 
         self.assertEqual(assessment.proposed_status, "partial")
         self.assertEqual(assessment.unsupported_details, "Missing: BCAST, PREFIX, REDIRECT.")
+
+    def test_registration_with_a_call_before_the_handler_is_assessed(self) -> None:
+        # v2.2.0 registers FT.* as CI{...}.SetAclCategories(...).HFUNC(FtSearch).
+        # The handler was not found, no option could be checked, and the rows
+        # came out "Fully supported".
+        (self.server / "search").mkdir()
+        self.write_source(
+            "search/search_family.cc",
+            """
+            void CmdFtSearch(CmdArgList args, CommandContext* cmd_cntx) {
+              CmdArgParser parser{args};
+              if (parser.Check("NOCONTENT")) {}
+            }
+
+            void SearchFamily::Register(CommandRegistry* registry) {
+              *registry << CI{"FT.SEARCH", kReadOnlyMask, -3, 0, 0}
+                               .SetAclCategories(kQuery)
+                               .HFUNC(FtSearch);
+            }
+            """,
+        )
+        source = compat_sync.DragonflySource(self.root)
+
+        self.assertEqual(source.registered, {"FT.SEARCH"})
+        self.assertIsNone(source.unresolved_handler("FT.SEARCH"))
+        row = compat_sync.CompatRow("Search", "FT.SEARCH", "partial",
+                                    "Missing: NOCONTENT, WITHSCORES.")
+        spec = compat_sync.RedisCommandSpec(
+            name="FT.SEARCH", group="search", tokens=["NOCONTENT", "WITHSCORES"],
+        )
+        assessment = compat_sync.deterministic_assessment(row, spec, source)
+
+        self.assertEqual(assessment.proposed_status, "partial")
+        self.assertEqual(assessment.unsupported_details, "Missing: WITHSCORES.")
+        self.assertTrue(assessment.deterministic_change)
+
+    def test_handler_macro_selects_the_command_handler(self) -> None:
+        # generic_family.cc: Renamer::Rename stands above the RENAME handler, and
+        # v2.1.0 server_family.cc calls tracker.Wait() in a condition above the
+        # WAIT handler. Both were taken for the handler body.
+        self.write_source(
+            "generic_family.cc",
+            """
+            ErrorReply Renamer::Rename(bool destination_should_not_exist) {
+              if (parser.Check("NOTRENAME")) {}
+            }
+
+            void GenericFamily::Rename(CmdArgParser parser, CommandContext* cmd_cntx) {
+              if (parser.Check("NX")) {}
+            }
+
+            #define HFUNC(x) SetHandler(&GenericFamily::x)
+
+            void GenericFamily::Register(CommandRegistry* registry) {
+              *registry << CI{"RENAME", CO::JOURNALED, 3, 1, 2}.HFUNC(Rename);
+            }
+            """,
+        )
+        self.write_source(
+            "server_family.cc",
+            """
+            void ServerFamily::Shutdown() {
+              if (!tracker.Wait(kDispatchTimeout)) {
+                parser.Check("NOTWAIT");
+              }
+            }
+
+            void ServerFamily::Wait(CmdArgParser parser, CommandContext* cmd_cntx) {
+              if (parser.Check("NUMREPLICAS")) {}
+            }
+
+            #define HFUNC(x) SetHandler(HandlerFunc(this, &ServerFamily::x))
+
+            void ServerFamily::Register(CommandRegistry* registry) {
+              *registry << CI{"WAIT", CO::NOSCRIPT, 3, 0, 0}.HFUNC(Wait);
+            }
+            """,
+        )
+        source = compat_sync.DragonflySource(self.root)
+
+        rename = source.handler_impl("RENAME")
+        self.assertTrue(compat_sync._token_honored("NX", rename))
+        self.assertFalse(compat_sync._token_honored("NOTRENAME", rename))
+        wait = source.handler_impl("WAIT")
+        self.assertTrue(compat_sync._token_honored("NUMREPLICAS", wait))
+        self.assertFalse(compat_sync._token_honored("NOTWAIT", wait))
+
+    def test_hidden_acl_only_entry_is_assessed_through_its_container(self) -> None:
+        self.write_source(
+            "server_family.cc",
+            """
+            void ClientKill(CmdArgParser parser, CommandContext* cmd_cntx) {
+              if (parser.Check("LADDR")) {}
+              cmd_cntx->rb()->SendLong(KillClients());
+            }
+
+            void ServerFamily::Client(CmdArgParser parser, CommandContext* cmd_cntx) {
+              string sub_cmd = absl::AsciiStrToUpper(parser.Next<string_view>());
+              if (sub_cmd == "KILL") {
+                return ClientKill(parser, cmd_cntx);
+              }
+            }
+
+            void ServerFamily::Register(CommandRegistry* registry) {
+              *registry << CI{"CLIENT", CO::NOSCRIPT, -2, 0, 0, acl::kClient}.HFUNC(Client)
+                        << CI{"CLIENT KILL", CO::HIDDEN, -1, 0, 0, acl::kClientAdmin};
+            }
+            """,
+        )
+        source = compat_sync.DragonflySource(self.root)
+
+        self.assertEqual(source.registered, {"CLIENT"})
+        self.assertIsNone(source.unresolved_handler("CLIENT KILL"))
+        self.assertTrue(source.command_exists("CLIENT KILL"))
+        spec = compat_sync.RedisCommandSpec(
+            name="CLIENT KILL", group="connection", tokens=["LADDR", "MAXAGE"],
+        )
+        self.assertEqual(source.missing_options("CLIENT KILL", spec), ["MAXAGE"])
+
+    def test_registered_command_without_handler_source_keeps_the_curated_row(self) -> None:
+        self.write_source(
+            "example_family.cc",
+            """
+            void Register(Registry* registry) {
+              *registry << CI{"NEWFORM", 0}.SetCoroutine(&NewForm)
+                        << CI{"NOBODY", 0}.HFUNC(DefinedNowhere);
+            }
+            """,
+        )
+        source = compat_sync.DragonflySource(self.root)
+
+        self.assertEqual(source.registered, {"NEWFORM", "NOBODY"})
+        # A handler call the parser does not know, and a handler defined nowhere.
+        self.assertEqual(source.unresolved_handler("NEWFORM"), "NEWFORM")
+        self.assertEqual(source.unresolved_handler("NOBODY"), "NOBODY")
+        # A subcommand is assessed from the container that dispatches it.
+        self.assertEqual(source.unresolved_handler("NOBODY SUB"), "NOBODY")
+        self.assertIsNone(source.unresolved_handler("ABSENT"))
+        self.assertIsNone(source.unresolved_handler("ABSENT SUB"))
+
+        spec = compat_sync.RedisCommandSpec(name="NEWFORM", group="generic", tokens=["A", "B"])
+        with self.assertRaises(LookupError):
+            source.missing_options("NEWFORM", spec)
+
+        rows, assessments = [], []
+        for command, registered in (("NEWFORM", "NEWFORM"), ("NOBODY SUB", "NOBODY")):
+            row = compat_sync.CompatRow("Generic", command, "partial", "Missing: A.")
+            assessment = compat_sync.deterministic_assessment(row, spec, source)
+            self.assertEqual(assessment.proposed_status, "partial")
+            self.assertEqual(assessment.unsupported_details, "Missing: A.")
+            self.assertFalse(assessment.deterministic_change)
+            [task] = assessment.tasks
+            self.assertEqual(task["type"], "unresolved-implementation")
+            self.assertEqual(task["registered_command"], registered)
+            rows.append(row)
+            assessments.append(assessment)
+
+        self.assertEqual(compat_sync.unresolved_implementations(assessments),
+                         {"NEWFORM": ["NEWFORM"], "NOBODY": ["NOBODY SUB"]})
+        self.assertEqual(compat_sync.assessments_to_rows(rows, assessments), (rows, []))
+
+    def test_registered_subcommand_is_not_assessed_from_its_container(self) -> None:
+        self.write_source(
+            "acl_family.cc",
+            """
+            void AclFamily::Acl(CmdArgParser parser, CommandContext* cmd_cntx) {
+              cmd_cntx->SendError("Wrong number of arguments for acl command");
+            }
+
+            void AclFamily::List(CmdArgParser parser, CommandContext* cmd_cntx) {
+              cmd_cntx->rb()->SendOk();
+            }
+
+            void AclFamily::SetUser(CmdArgParser parser, CommandContext* cmd_cntx) {
+              if (parser.Check("RESET")) {}
+            }
+
+            #define HFUNC(x) SetHandler(HandlerFunc(this, &AclFamily::x))
+
+            void AclFamily::Register(CommandRegistry* registry) {
+              *registry << CI{"ACL", 0}.HFUNC(Acl)
+                        << CI{"ACL LIST", 0}.HFUNC(List)
+                        << CI{"ACL SETUSER", 0}.SetCoroutine(&AclFamily::SetUser);
+            }
+            """,
+        )
+        source = compat_sync.DragonflySource(self.root)
+
+        self.assertEqual(source.registered, {"ACL", "ACL LIST", "ACL SETUSER"})
+        # ACL SETUSER names its handler with a call the parser does not know.
+        # ACL is readable, but its code is not the source of ACL SETUSER.
+        self.assertEqual(source.unresolved_handler("ACL SETUSER"), "ACL SETUSER")
+        self.assertEqual(source.handler_impl("ACL SETUSER"), "")
+        self.assertEqual(source.implementation("ACL SETUSER"), "")
+        # A subcommand whose own handler was read, and one with no registration
+        # of its own: ACL dispatches it.
+        self.assertIsNone(source.unresolved_handler("ACL LIST"))
+        self.assertIn("AclFamily::List", source.handler_impl("ACL LIST"))
+        self.assertIsNone(source.unresolved_handler("ACL WHOAMI"))
+        self.assertIn("AclFamily::Acl", source.handler_impl("ACL WHOAMI"))
+
+        row = compat_sync.CompatRow("Server", "ACL SETUSER", "supported", "")
+        spec = compat_sync.RedisCommandSpec(name="ACL SETUSER", group="server", tokens=["RESET"])
+        assessment = compat_sync.deterministic_assessment(row, spec, source)
+        self.assertEqual(assessment.proposed_status, "supported")
+        self.assertFalse(assessment.deterministic_change)
+        [task] = assessment.tasks
+        self.assertEqual(task["type"], "unresolved-implementation")
+        self.assertEqual(task["registered_command"], "ACL SETUSER")
+        self.assertEqual(compat_sync.unresolved_implementations([assessment]),
+                         {"ACL SETUSER": ["ACL SETUSER"]})
 
     def test_reply_call_scan_skips_comments_and_keeps_rejections(self) -> None:
         text = textwrap.dedent(

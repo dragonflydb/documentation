@@ -17,6 +17,10 @@ CommandRegistry::FindExtended and CommandId::AclTarget do:
   * inherited: any other subcommand runs under the container's entry.
 "ACL <SUB>" never falls back to ACL: FindExtended looks up "ACL SUB" only.
 Words after the second are arguments.
+
+Since v2.2.0 the command rules of a user never deny the commands a connection
+needs before it is authenticated (NEVER_DENIED). ACL CAT lists their categories
+like those of any command, and resolve() returns them.
 """
 
 from __future__ import annotations
@@ -29,6 +33,9 @@ from dataclasses import dataclass
 ROUTED_SUBCOMMANDS = {"XGROUP HELP": "_XGROUP_HELP"}
 # Top-level entries ACL CAT lists that COMMAND does not.
 KNOWN_HIDDEN = frozenset({"DFLY", "DFLYCLUSTER", "DFLYMIGRATE", "GAT", "_XGROUP_HELP"})
+# Commands the server runs for every user, whatever the user's command rules:
+# they run before authentication (v2.2.0, acl/validator.cc IsCommandAllowed).
+NEVER_DENIED = frozenset({"AUTH", "HELLO", "QUIT", "RESET"})
 
 NAME_RE = re.compile(r"^[A-Z0-9_.\-]+( [A-Z0-9_.\-]+)?$")
 
