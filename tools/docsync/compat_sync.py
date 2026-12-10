@@ -69,9 +69,10 @@ except ImportError:  # Direct execution: python tools/docsync/compat_sync.py
     )
 
 try:
-    from . import dfly_refs
+    from . import dfly_refs, dfly_registry
 except ImportError:
     import dfly_refs
+    import dfly_registry
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPAT_PAGE = REPO_ROOT / "docs" / "command-reference" / "compatibility.md"
@@ -227,9 +228,6 @@ COMMAND_PREFIX_TO_FAMILY = {
 }
 
 SOURCE_PATTERNS = ("*.cc", "*.h", "*.y", "*.yy", "*.ll", "*.l")
-DRAGONFLY_REGISTERED_COMMAND_RE = re.compile(
-    r'CI\{\s*"(?P<command>[^"]+)"'
-)
 
 
 def iter_source_files(root: Path) -> list[Path]:
@@ -273,7 +271,8 @@ class Assessment:
     evidence: list[str] = field(default_factory=list)
     tasks: list[dict[str, Any]] = field(default_factory=list)
     # True when the source-derived verdict should replace the curated label
-    # (False only for placeholders / names found in neither source).
+    # (False for placeholders, names found in neither source, and registered
+    # commands whose handler source was not found).
     deterministic_change: bool = False
     # Option tokens of the command (Redis spec plus curated), upper case; used to
     # tell whether curated wording mentions an option the verdict disagrees on.
@@ -909,53 +908,9 @@ def load_module_specs(module_dirs: dict[str, Path]) -> dict[str, RedisCommandSpe
     return specs
 
 
-def _find_matching(text: str, open_pos: int, open_ch: str = "{", close_ch: str = "}") -> int:
-    """Index of the brace matching the one at open_pos, or -1. C/C++ aware:
-    braces inside // and /* */ comments, "strings" and 'char' literals don't
-    count (else an apostrophe truncates the capture). A ' between digits is a
-    digit separator (100'000), not a char literal."""
-    depth = 0
-    i = open_pos
-    n = len(text)
-    state: str | None = None  # None | "line" | "block" | '"' | "'"
-    while i < n:
-        c = text[i]
-        nxt = text[i + 1] if i + 1 < n else ""
-        if state == "line":
-            if c == "\n":
-                state = None
-        elif state == "block":
-            if c == "*" and nxt == "/":
-                state = None
-                i += 2
-                continue
-        elif state in ('"', "'"):
-            if c == "\\":
-                i += 2
-                continue
-            if c == state:
-                state = None
-        elif c == "/" and nxt == "/":
-            state = "line"
-            i += 2
-            continue
-        elif c == "/" and nxt == "*":
-            state = "block"
-            i += 2
-            continue
-        elif c in ('"', "'"):
-            if c == "'" and i > 0 and text[i - 1].isdigit() and nxt.isdigit():
-                i += 1  # digit separator (100'000), not a char literal
-                continue
-            state = c
-        elif c == open_ch:
-            depth += 1
-        elif c == close_ch:
-            depth -= 1
-            if depth == 0:
-                return i
-        i += 1
-    return -1
+# The C/C++-aware brace matcher lives in dfly_registry.py, next to the
+# registration parser that also needs it.
+_find_matching = dfly_registry.find_matching
 
 
 def _line_no(text: str, pos: int) -> int:
@@ -979,31 +934,9 @@ _DELEGATE_STOPWORDS = frozenset({
 })
 
 
-def _find_definition_in_text(text: str, fn: str) -> tuple[int, int] | None:
-    """(start, end) span of `fn`'s definition (params + opening brace), not a
-    call, or None. A qualified `fn` (ScanOpts::TryFrom) matches the class exactly
-    so a generic method name resolves to the right file."""
-    if "::" in fn:
-        qualifier, base = fn.rsplit("::", 1)
-        prefix = re.escape(qualifier) + r"\s*::\s*"
-    else:
-        base, prefix = fn, r"(?:[A-Za-z_]\w*::)?"
-    body_re = re.compile(
-        r"(?:^|\n)[^\n;{}]*?\b" + prefix + re.escape(base)
-        + r"\s*\((?:=\s*\{\s*\}|[^{};])*?\)\s*"
-        + r"(?:(?:const|noexcept)\s*)*(?:->\s*[^;{}]+)?\{",
-        re.DOTALL,
-    )
-    m = body_re.search(text)
-    if not m:
-        return None
-    open_brace = text.find("{", m.end() - 1)
-    if open_brace < 0:
-        return None
-    close = _find_matching(text, open_brace)
-    if close <= open_brace:
-        return None
-    return m.start(), close + 1
+# Definition lookup is shared with docs_sync.py: a definition starts with a
+# return type, so `if (!tracker.Wait(timeout)) {` is not taken for Wait's body.
+_find_definition_in_text = dfly_registry.find_definition
 
 
 def _delegate_callees(body: str, own: set[str]) -> list[str]:
@@ -1040,13 +973,6 @@ def _delegate_callees(body: str, own: set[str]) -> list[str]:
             seen.append(name)
     return seen
 
-
-# Handler registration in Dragonfly: CI{"NAME", ...}.HFUNC(Fn) (and variants).
-_REG_WITH_HANDLER_RE = re.compile(
-    r'CI\{\s*"(?P<cmd>[^"]+)"(?P<body>[^}]*)\}\s*\.\s*'
-    r'(?:HFUNC|MFUNC|HFUNC2|SetHandler|SetAsyncHandler)\s*\(\s*&?(?P<fn>[A-Za-z_]\w*)',
-    re.DOTALL,
-)
 
 # A C++ definition "<ret type> [Class::]Name(params) {"; the leading return type
 # distinguishes it from a call. Indexes every definition for cross-file delegation.
@@ -1253,7 +1179,8 @@ class DragonflySource:
         self._impl: dict[str, str] = {}
         self._handler_impl_cache: dict[str, str] = {}
         self.registered: set[str] = set()
-        self.handler: dict[str, tuple[Path, str]] = {}
+        # command -> (file of its registration, names its handler may be defined under)
+        self.handler: dict[str, tuple[Path, tuple[str, ...]]] = {}
         self._fn_files: dict[str, list[Path]] = {}
         self._build_registry()
 
@@ -1271,17 +1198,16 @@ class DragonflySource:
     def _build_registry(self) -> None:
         for path in self._files:
             text = self._read(path)
-            for m in DRAGONFLY_REGISTERED_COMMAND_RE.finditer(text):
-                end = text.find("<<", m.end())
-                reg = text[m.start():end if end != -1 else m.end() + 300]
-                if "HIDDEN" in reg:
+            # dfly_registry walks the whole call chain after CI{...}, so a call
+            # before the handler (v2.2.0: .SetAclCategories(kSearch).HFUNC(FtCreate))
+            # does not leave the command without one.
+            for reg in dfly_registry.iter_registrations(text):
+                if reg.hidden:
                     continue
-                self.registered.add(normalize_command(m.group("command")))
-            for m in _REG_WITH_HANDLER_RE.finditer(text):
-                key = normalize_command(m.group("cmd"))
-                if "HIDDEN" in m.group("body"):
-                    continue
-                self.handler.setdefault(key, (path, m.group("fn")))
+                key = normalize_command(reg.command)
+                self.registered.add(key)
+                if reg.functions:
+                    self.handler.setdefault(key, (path, reg.functions))
             for m in _FN_DEF_RE.finditer(text):
                 self._fn_files.setdefault(m.group("name"), [])
                 if path not in self._fn_files[m.group("name")]:
@@ -1300,11 +1226,12 @@ class DragonflySource:
                 _FILE_SCOPE_STRLIT_RE.findall(self._read(path)))
         return self._filelits[path]
 
-    def _delegation_text(self, path: Path, fn: str, hint: str = "",
+    def _delegation_text(self, path: Path, functions: tuple[str, ...], hint: str = "",
                          budget: int = 60000, max_depth: int = 5) -> str:
         """Handler body + the bodies of functions it delegates to, across files,
         so options parsed in a helper or a *_mgr.cc/*_cmd.cc are captured. It
-        also includes referenced file-scope compiled grammars. `hint` (the
+        also includes referenced file-scope compiled grammars. `functions` are
+        the names the handler may be defined under (dfly_registry). `hint` (the
         family word) disambiguates common callee names by file stem."""
         def rank(candidate: Path) -> tuple[int, int]:
             stem = candidate.stem.lower()
@@ -1314,7 +1241,7 @@ class DragonflySource:
         visited: set[str] = set()
         initializer_seen: set[tuple[Path, str]] = set()
         total = 0
-        queue: list[tuple[str, Path, int]] = [(f"Cmd{fn}", path, 0), (fn, path, 0)]
+        queue: list[tuple[str, Path, int]] = [(name, path, 0) for name in functions]
 
         def append_referenced_initializers(source_path: Path, chunk: str, depth: int) -> None:
             """Add only namespace-scope `kFoo = ...` values used by this chunk."""
@@ -1389,10 +1316,16 @@ class DragonflySource:
                 break
         return "\n".join(pieces)
 
-    def _reg_for(self, command: str) -> tuple[Path, str] | None:
+    def _reg_for(self, command: str) -> tuple[Path, tuple[str, ...]] | None:
+        """Where the handler of `command` is registered: under its own name, or,
+        for a name that is not a registered command itself (CONFIG GET; CLIENT
+        KILL, whose hidden ACL-only entry does not count), under the container
+        that dispatches it. A command registered under its own name (ACL
+        SETUSER) never takes the container's handler: when its handler call was
+        not read, it has no source here."""
         key = normalize_command(command)
         reg = self.handler.get(key)
-        if not reg:
+        if not reg and key not in self.registered:
             parts = key.split()
             if len(parts) > 1:
                 reg = self.handler.get(parts[0])
@@ -1422,13 +1355,13 @@ class DragonflySource:
         reg = self._reg_for(command)
         text = ""
         if reg:
-            path, fn = reg
+            path, functions = reg
             if path.parent.name != "server":
                 text = self._dir_text(path.parent)
             else:
                 # + file-scope constants: some option tokens are compared via
                 # `const char* X = "AND"`, never appearing in a walked body.
-                text = (self._delegation_text(path, fn, hint=_family_hint(key))
+                text = (self._delegation_text(path, functions, hint=_family_hint(key))
                         + "\n" + self._file_scope_literals(path))
         self._impl[key] = text
         return text
@@ -1446,12 +1379,32 @@ class DragonflySource:
             return _token_honored(parts[1], impl) and not _is_stub_subcommand(parts[1], impl)
         return False
 
+    def unresolved_handler(self, command: str) -> str | None:
+        """The registered command whose handler source `command` is assessed
+        from but was not found: the command itself, or the container that
+        dispatches it as a subcommand. None when the source was found, or when
+        nothing is registered under that name.
+
+        Without the source no option can be checked, and no subcommand can be
+        told from an unknown one. v2.2.0 registered FT.* with a call chain the
+        parser did not read, and all their rows came out "Fully supported"."""
+        key = normalize_command(command)
+        if key in self.registered:
+            name = key
+        else:
+            name = key.split()[0] if key else ""
+        if name in self.registered and not self.handler_impl(name):
+            return name
+        return None
+
     def missing_options(self, command: str, spec: RedisCommandSpec | None) -> list[str]:
         if not spec or not spec.tokens:
             return []
         impl = self.implementation(command)
         if not impl:
-            return []
+            # Never answer [] here: a caller reads it as "no option is missing".
+            raise LookupError(f"no implementation source for {command}; "
+                              "check unresolved_handler() before asking for its options")
         return sorted({t.strip().upper() for t in spec.tokens
                        if not _token_honored(t, impl)})
 
@@ -1663,6 +1616,24 @@ def deterministic_assessment(
             }],
         )
 
+    unresolved = df.unresolved_handler(row.command)
+    if unresolved:
+        # Dragonfly registers the command, but the tool could not read its code:
+        # keep the curated row and say so, rather than derive a label from nothing.
+        return Assessment(
+            row=row, proposed_status=row.status, unsupported_details=row.details,
+            confidence="low", source="deterministic",
+            evidence=[f"Dragonfly source: {unresolved} is registered, but its handler "
+                      "source was not found"],
+            tasks=[{
+                "type": "unresolved-implementation", "command": row.command,
+                "family": row.family, "registered_command": unresolved,
+                "message": f"Dragonfly registers {unresolved}, but its handler source was "
+                           "not found, so nothing could be checked; the curated label was "
+                           "kept. Update tools/docsync/dfly_registry.py.",
+            }],
+            deterministic_change=False)
+
     in_dragonfly = df.command_exists(row.command)
     in_redis = spec is not None
     evidence = [
@@ -1735,6 +1706,17 @@ def deterministic_assessment(
         tasks=tasks, deterministic_change=True,
         option_tokens=sorted({t.upper() for t in (spec.tokens if spec else [])}
                              | _curated_missing_tokens(row)))
+
+
+def unresolved_implementations(assessments: list[Assessment]) -> dict[str, list[str]]:
+    """{registered command whose handler source was not found: the rows it left
+    unassessed}."""
+    out: dict[str, list[str]] = {}
+    for assessment in assessments:
+        for task in assessment.tasks:
+            if task.get("type") == "unresolved-implementation":
+                out.setdefault(task["registered_command"], []).append(task["command"])
+    return out
 
 
 def build_assessments(
@@ -2033,7 +2015,7 @@ def print_summary(
         tasks.extend(assessment.tasks)
     tasks.extend(extra_tasks or [])
 
-    review_types = {"unresolved-command", "placeholder-row"}
+    review_types = {"unresolved-command", "placeholder-row", "unresolved-implementation"}
     review_tasks = [t for t in tasks if t.get("type") in review_types]
     print("")
     print("Support summary:")
@@ -2229,6 +2211,16 @@ def main() -> int:
     assessments = build_assessments(rows, redis_specs, df, args.progress_every)
     progress(f"assessments complete: {len(assessments)} row(s)")
 
+    # A registered command whose code the tool cannot read means the tool is
+    # behind the Dragonfly source. Its rows keep the curated label, and the
+    # public table is not written: it would carry this version's Verification
+    # line over rows nobody checked.
+    unresolved = unresolved_implementations(assessments)
+    if unresolved and write_table:
+        progress("--write-table refused: handler source not found for "
+                 f"{len(unresolved)} registered command(s)")
+        write_table = False
+
     # Optional independent model review of every row's deterministic verdict.
     # Advisory only: it flags rows for a human, never changes a label.
     review_flags: list[dict[str, Any]] = []
@@ -2261,6 +2253,17 @@ def main() -> int:
 
     result = print_summary(assessments, out_dir, write_table, extra_tasks=extra_tasks,
                            review_flags=review_flags)
+    if unresolved:
+        rows_kept = sum(len(commands) for commands in unresolved.values())
+        print(
+            f"ERROR: handler source not found for {len(unresolved)} registered command(s): "
+            f"{', '.join(sorted(unresolved))}. {rows_kept} row(s) keep the curated label"
+            + (", and the table was not written" if args.write_table else "")
+            + ". Dragonfly changed how these commands are registered or defined: "
+            "update tools/docsync/dfly_registry.py.",
+            file=sys.stderr,
+        )
+        return 2
     if review_errors:
         print(
             f"ERROR: {len(review_errors)} model review call(s) failed; "

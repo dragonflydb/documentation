@@ -236,7 +236,8 @@ class LlmValidatorTests(unittest.TestCase):
 
 class LiveCheckTests(unittest.TestCase):
     def result(self, kind: str, key: str | None, expected: list[str]) -> acl_sync.PageResult:
-        return acl_sync.PageResult(path=Path("x.md"), command="CLIENT KILL", kind=kind, key=key, expected=expected)
+        return acl_sync.PageResult(path=Path("x.md"), command=key or "CLIENT KILL", kind=kind,
+                                   key=key, expected=expected)
 
     @staticmethod
     def replies(allowed: set[str], entry: str) -> dict:
@@ -266,6 +267,44 @@ class LiveCheckTests(unittest.TestCase):
         errors = {k: RuntimeError("Command 'X' not found") for k in self.replies(set(), "X")}
         self.assertEqual(acl_sync.check_page_live(res, errors), [])
 
+    def test_commands_run_before_authentication_are_never_denied(self) -> None:
+        # v2.2.0: a -@all user and every one-category user may run them.
+        everyone = {user: "OK" for user in self.replies(set(), "AUTH")}
+        for command in sorted(acl_model.NEVER_DENIED):
+            with self.subTest(command=command):
+                res = self.result("own", command, ["@connection", "@fast"])
+                self.assertTrue(acl_sync.never_denied(res, everyone))
+                self.assertEqual(acl_sync.check_page_live(res, everyone), [])
+        self.assertEqual(acl_model.NEVER_DENIED, {"AUTH", "HELLO", "QUIT", "RESET"})
+
+    def test_before_v2_2_0_the_same_commands_are_checked_by_category(self) -> None:
+        res = self.result("own", "AUTH", ["@connection", "@slow"])
+        agreeing = self.replies({"@connection", "@slow"}, "AUTH")
+        self.assertFalse(acl_sync.never_denied(res, agreeing))
+        self.assertEqual(acl_sync.check_page_live(res, agreeing), [])
+        stale = self.result("own", "AUTH", ["@connection", "@fast"])
+        self.assertEqual(
+            acl_sync.check_page_live(stale, agreeing),
+            ["the server allows it for @connection, @slow, acl_sync expects @connection, @fast"],
+        )
+
+    def test_any_other_command_allowed_for_everyone_is_a_disagreement(self) -> None:
+        everyone = {user: "OK" for user in self.replies(set(), "PING")}
+        res = self.result("own", "PING", ["@connection", "@fast"])
+        self.assertFalse(acl_sync.never_denied(res, everyone))
+        problems = acl_sync.check_page_live(res, everyone)
+        self.assertIn("a -@all user is not denied: None", problems)
+        self.assertEqual(len(problems), 2)
+
+    def test_never_denied_command_that_some_user_cannot_run_is_checked(self) -> None:
+        # Allowed without any rule, yet denied to a category user: not the
+        # v2.2.0 behaviour, so the usual checks apply and fail.
+        replies = self.replies({"@admin", "@connection", "@slow"}, "HELLO")
+        replies["none"] = "OK"
+        res = self.result("own", "HELLO", ["@connection", "@fast"])
+        self.assertFalse(acl_sync.never_denied(res, replies))
+        self.assertIn("a -@all user is not denied: None", acl_sync.check_page_live(res, replies))
+
 
 class CategoriesPageTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -292,6 +331,55 @@ class CategoriesPageTests(unittest.TestCase):
         out = acl_sync.update_categories_page(facts, self.page)
         self.assertEqual(out.status, "failed")
         self.assertIn("@newcat", out.reason)
+
+    def slow_section(self, command_acl: dict) -> str:
+        self.page.write_text(f"{acl_sync.BLOCK_BEGIN}\n{acl_sync.BLOCK_END}\n")
+        out = acl_sync.update_categories_page(make_facts(command_acl), self.page)
+        self.assertEqual(out.status, "updated", out.reason)
+        lines = out.new_text.splitlines()
+        return lines[lines.index("## `@slow`") + 2]
+
+    def test_slow_section_names_the_entries_in_neither_speed_category(self) -> None:
+        # v2.2.0: FT.CREATE has only @ft_search, FT.SEARCH only @ft_search and @read.
+        section = self.slow_section({
+            "GET": ["@fast", "@read"],
+            "SET": ["@slow", "@write"],
+            "FT.SEARCH": ["@ft_search", "@read"],
+            "FT.CREATE": ["@ft_search"],
+            "FT.DROPINDEX": ["@ft_search", "@slow", "@write"],
+        })
+        self.assertEqual(
+            section,
+            "Commands that are not in `@fast`. 2 commands. 2 other commands are in neither "
+            "`@fast` nor `@slow`: `FT.CREATE`, `FT.SEARCH`.")
+
+    def test_slow_section_names_a_single_entry_in_neither_speed_category(self) -> None:
+        section = self.slow_section({"GET": ["@fast"], "SET": ["@slow"], "FT.INFO": ["@ft_search"]})
+        self.assertEqual(
+            section,
+            "Commands that are not in `@fast`. 1 command. 1 other command is in neither "
+            "`@fast` nor `@slow`: `FT.INFO`.")
+
+    def test_slow_section_has_no_note_when_every_entry_is_fast_or_slow(self) -> None:
+        # Up to v2.1.0 every entry was in exactly one of the two categories.
+        section = self.slow_section({"GET": ["@fast", "@read"], "SET": ["@slow", "@write"]})
+        self.assertEqual(section, "Commands that are not in `@fast`. 1 command.")
+
+    def test_only_the_slow_section_carries_the_note(self) -> None:
+        self.page.write_text(f"{acl_sync.BLOCK_BEGIN}\n{acl_sync.BLOCK_END}\n")
+        facts = make_facts({"GET": ["@fast"], "SET": ["@slow"], "FT.INFO": ["@ft_search"]})
+        text = acl_sync.update_categories_page(facts, self.page).new_text
+        self.assertEqual(text.count("in neither `@fast` nor `@slow`"), 1)
+        self.assertIn("Fast O(1) commands. They may loop over their arguments, but not over "
+                      "the elements of a key. 1 command.\n", text)
+
+    def test_entry_in_both_speed_categories_fails_the_page(self) -> None:
+        self.page.write_text(f"{acl_sync.BLOCK_BEGIN}\n{acl_sync.BLOCK_END}\n")
+        facts = make_facts({"GET": ["@fast", "@slow"], "SET": ["@slow"]})
+        out = acl_sync.update_categories_page(facts, self.page)
+        self.assertEqual(out.status, "failed")
+        self.assertIsNone(out.new_text)
+        self.assertIn("GET is in both @fast and @slow", out.reason)
 
 
 class MainTests(unittest.TestCase):
@@ -355,11 +443,23 @@ class MainTests(unittest.TestCase):
         self.assertEqual(self.setuser.read_text(), page("ACL SETUSER", "**ACL categories:** @slow\n"))
 
     def test_live_check_failure_writes_nothing(self) -> None:
-        with patch.object(acl_sync, "verify_live", return_value=(1, ["acl/setuser.md: disagreement"])):
+        with patch.object(acl_sync, "verify_live",
+                          return_value=(1, ["acl/setuser.md: disagreement"], [])):
             code, _, err = self.run_main(make_facts(), "--no-llm", "--image", "img:v2.1.0")
         self.assertEqual(code, acl_sync.EXIT_LIVE)
         self.assertIn("nothing was written", err)
         self.assertEqual(self.setuser.read_text(), page("ACL SETUSER", "**ACL categories:** @slow\n"))
+
+    def test_report_names_the_commands_the_server_never_denies(self) -> None:
+        with patch.object(acl_sync, "verify_live", return_value=(1, [], ["AUTH", "HELLO"])):
+            code, out, _ = self.run_main(make_facts(), "--no-llm", "--image", "img:v2.2.0")
+        self.assertEqual(code, acl_sync.EXIT_OK, out)
+        self.assertIn("Live check:    passed (1 pages agree with ACL DRYRUN on img:v2.2.0); the "
+                      "server runs AUTH, HELLO for every user, so their categories come from "
+                      "ACL CAT alone", out)
+        with patch.object(acl_sync, "verify_live", return_value=(1, [], [])):
+            _, out, _ = self.run_main(make_facts(), "--no-llm", "--dry-run", "--image", "img:v2.1.0")
+        self.assertIn("Live check:    passed (1 pages agree with ACL DRYRUN on img:v2.1.0)\n", out)
 
 
 if __name__ == "__main__":

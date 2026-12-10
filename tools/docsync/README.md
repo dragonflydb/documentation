@@ -14,15 +14,23 @@ tools/docsync/
 ├── flags_sync.py               # update flag defaults + add new flags
 ├── compat_sync.py              # build command compatibility evidence + draft
 ├── docs_sync.py                # update doc pages from a tag-to-tag source diff
+├── examples_check.py           # run every `dragonfly>` example of docs/, report outputs that differ
+├── examples_known.json         # reviewed differences that examples_check.py does not report again
 ├── openai_llm.py               # shared Responses API + Structured Outputs adapter
 ├── test_compat_sync.py         # offline source-checkout regression tests
+├── test_docs_sync.py           # offline example-harness / validation / handler-lookup tests
+├── test_examples_check.py      # offline example-check tests (fake servers)
+├── test_dfly_examples.py       # offline example parser / reply comparison tests
 ├── test_dfly_refs.py           # offline tag/commit consistency tests
+├── test_dfly_registry.py       # offline command-registration / C++ definition parser tests
 ├── test_acl_sync.py            # offline subcommand/container/dry-run tests
 ├── test_flags_sync.py          # offline C++ flag parser / dry-run tests
 ├── test_openai_llm.py          # offline adapter/schema/routing tests
 ├── acl_model.py                # helper — which ACL entry the server checks for a command
+├── dfly_examples.py            # helper — fenced blocks, `dragonfly>` examples, reply comparison
 ├── dfly_facts.py               # helper — Docker → JSON ground truth
 ├── dfly_refs.py                # helper — pins a tag to one commit (source/image/facts)
+├── dfly_registry.py            # helper — command registrations and their handlers in the C++ source
 ├── build_prerelease_image.sh   # builds the image for a draft (unpublished) release
 └── requirements.txt
 ```
@@ -36,9 +44,11 @@ tools/generated/
 ├── source/<tag>.json           # parsed ABSL_FLAG / enum data + commit (flags_sync)
 ├── update_plans/plan_<ts>.json     # output of docs_sync Phase 1
 ├── update_plans/results_<ts>.json  # output of docs_sync Phase 2
+├── examples/check_<tag>_<ts>.json  # report of examples_check.py
 └── llm_debug/                  # rejected LLM outputs for inspection:
                                 #   *_validation_failed_<ts>.md — validation failure
                                 #   *_rejected_<file>_<ts>.md   — structural rejection
+                                #   *_rejected_retry_<file>_<ts>.md — the second answer, rejected too
 ```
 
 ## Setup
@@ -179,7 +189,9 @@ git diff docs/command-reference docs/managing-dragonfly/acl-categories.md
     `acl_model.py`, never the pages by hand;
   - **live check** (exit 3): `ACL DRYRUN` on a container from the facts image must
     allow each page's command for exactly the categories acl_sync resolved, and
-    name the same governing entry. `--no-verify-live` skips it;
+    name the same governing entry. `--no-verify-live` skips it. Since v2.2.0 the
+    server runs `AUTH`, `HELLO`, `QUIT` and `RESET` for every user, so the
+    `Live check:` line names them: their categories come from `ACL CAT` alone;
   - **categories page** (exit 1): `docs/managing-dragonfly/acl-categories.md`
     exists, has its markers, and every category has a description.
 - Check the `Updated` list (each line is tagged `[own]`, `[acl-only CLIENT KILL]`,
@@ -221,6 +233,18 @@ git diff docs/managing-dragonfly/flags.md
 - The `LLM polish:` line should say `applied`. After `VALIDATION FAILED` or
   `skipped (...)`, only the mechanical result is on disk. The raw output of a
   rejected polish is in `tools/generated/llm_debug/`.
+- Read the block `=== Sections written by the LLM ===`. It prints every section
+  the model wrote next to the server's help text, and nothing else checks the
+  wording. At v2.2.0 the model split a sentence of `--scheduler_poll_min_usec`
+  and turned a conditional switch to the dispatcher into an unconditional one.
+  Fix such a section by hand: a later run leaves it alone unless the flag's help
+  text changes again.
+- For a new flag the block also says where the section went
+  (`new:  after --port, before --bind`). The model chooses the neighbours, so
+  check that they are related flags, and move the section by hand if they are
+  not: later runs keep every section where it is. A section the model put above
+  the first one is moved to the end of the page and marked `(moved: ...)`; at
+  v2.2.0 it had put `--MAXSEARCHRESULTS` above `--port`.
 - Exit codes:
   - **1:** new flags were not added ("Flags missing from doc, NOT added"), or
     a documented flag has no `default:` line ("Default-fix FAILURES").
@@ -245,6 +269,11 @@ git diff docs/command-reference/compatibility.md
   - `unresolved-command`.
 - `--write-table` writes the page only for a full run: no `--filter`, no
   `--limit`.
+- A run that ends with `ERROR: handler source not found for N registered
+  command(s)` exits 2 and never writes the page: Dragonfly registers or defines
+  those commands in a way `dfly_registry.py` does not read. Their rows keep the
+  curated text and are listed as `unresolved-implementation` in `tasks.json`.
+  Fix `dfly_registry.py` and re-run; do not edit the rows by hand.
 - Commit.
 
 ### 6. Page content: `docs_sync.py`
@@ -257,14 +286,21 @@ git diff docs/
 ```
 
 1. **`--dry-run`** checks the tags, the image and the facts. It makes no
-   OpenAI call and writes no pages, plan or results.
+   OpenAI call and writes no pages, plan or results. It must print
+   `handler source: found for N of N server commands`. A lower first number
+   comes with a `WARNING` that names the commands whose C++ handler was not
+   found; their pages would fail in the update run. Fix `dfly_registry.py`
+   before going on.
 2. **`--discover-only`** makes one LLM call and prints
    `plan saved: tools/generated/update_plans/plan_<ts>.json`.
    - Review that plan and delete the entries you do not want.
-   - To add a page, append `{"path": "docs/...md", "reason": "manual"}` to
-     `files_to_update`.
+   - To add a page, append `{"path": "docs/...md", "reason": "..."}` to
+     `files_to_update`. The update LLM reads the reason, so write what is
+     wrong on the page as far as you verified it. The same holds for a reason
+     you change in a discovered entry.
    - Alternatively, pass `--also-update <file>` to the discover command: one
-     repo-relative path per line, e.g. `docs/command-reference/strings/incr.md`.
+     repo-relative path per line, e.g. `docs/command-reference/strings/incr.md`,
+     optionally followed by a tab or a space and the reason.
      Re-running discover makes a new triage and a new plan.
    - `flags.md` and `compatibility.md` are never planned or edited: steps 4
      and 5 own them.
@@ -273,12 +309,41 @@ git diff docs/
 4. **Results:** read `tools/generated/update_plans/results_<ts>.json` and fix
    the `failed`/`error` entries. Rejected LLM output is in
    `tools/generated/llm_debug/`.
+   - An answer that breaks a structural rule is asked for once more, with the
+     errors named. A page is `failed` when the second answer is rejected too.
+   - `**Time complexity:**` statements are never changed. What the LLM wrote
+     instead is printed in the run summary and stored in
+     `time_complexity_proposals`: apply one by hand if the source proves it.
 5. **Examples:** review every changed example block by hand.
-   - Only `dragonfly> ` lines in changed or new ```` ```shell ```` blocks are
-     run in Docker and get their output replaced. Each block runs in one
+   - Only `dragonfly> ` lines in changed or new example blocks are run in
+     Docker. An example block is a ```` ```shell ```` block or any other fenced
+     block with a `dragonfly> ` line (```` ```bash ````, no language, inside a
+     list item). Each block runs in one
      redis-cli session after `FLUSHALL`, so HELLO 3, SELECT, MULTI and AUTH
      carry over inside the block, but keys never carry into the next block.
-     An example that depends on an earlier block's keys gets the wrong output.
+     A new example that depends on an earlier block's keys gets the output of
+     an empty keyspace: it needs setup lines.
+   - In a changed block a new command gets the server's reply. The output of
+     a command the page already had stays as written, comments included,
+     while it says what the server replies: another order of a set, other
+     quotes, sample ids, timestamps and random picks are not differences.
+   - An existing output is replaced by the server's reply in two cases: the
+     LLM changed it into something the server does not reply, or it said what
+     the server replied before the update and no longer does, because the LLM
+     changed the commands before it. The run summary lists these as
+     "Outputs of existing examples replaced" (`rewritten_examples` in the
+     results): check that each example still shows what it was written for.
+   - An existing output that the LLM did not touch and that differed from
+     the server before the update too is not refreshed: the example may need
+     a pause, data of an earlier block or another client, or show the id of
+     another run that a later command names. The run summary lists these as
+     "Outputs of changed blocks kept as written" (`example_differences`).
+     Step 7 finds such outputs on every page, changed or not.
+   - A sample value (an id, a random pick, a time) can stay next to a reply
+     that was written from this run. The run summary lists these as "Sample
+     values kept next to replies of this run" (`sample_outputs`): check that
+     the block fits together, for example that a new `XRANGE` output does not
+     show another id than the `XADD` above it.
    - A page whose LLM output changes the front matter, or removes or changes an
      existing `dragonfly>` command or `$ redis-cli` line in any code block, is
      rejected and not written:
@@ -286,20 +351,62 @@ git diff docs/
    - Existing prose that the LLM removed or rewrote is listed in the run summary
      and in `removed_text` in the results. Keep a change only if the old line was
      wrong for the new release.
-   - Server error replies are written into the page, because a documented
-     error case is legitimate. Every one of them is listed in the run summary
-     and in `example_errors` in the results: check each against the page text.
+   - A server error reply can be the output of an example, because a
+     documented error case is legitimate. Every error the changed blocks show
+     is listed in the run summary and in `example_errors` in the results:
+     check each against the page text.
    - A changed block that times out (30 s), loses its connection, writes to
      redis-cli's stderr, or contains QUIT/EXIT fails the page; the page is not
      written and the LLM markdown is saved as
      `tools/generated/llm_debug/docs_sync_unverified_*.md`.
-   - Blocks with `$ redis-cli ` lines, and blocks with replication, cluster,
-     SUBSCRIBE or MONITOR commands, are not run: their output stays as the LLM
-     wrote it. New or changed blocks of that kind are listed under
-     `unverified_blocks`: verify them by hand.
+   - Blocks with `$ redis-cli ` lines or other shell lines, and blocks with
+     replication, cluster, SUBSCRIBE or MONITOR commands, are not run: their
+     output stays as the LLM wrote it. New or changed blocks of that kind are
+     listed under `unverified_blocks`: verify them by hand.
 6. Commit.
 
-### 7. Build
+### 7. All examples: `examples_check.py`
+
+```sh
+python3 tools/docsync/examples_check.py --tag $NEW $PULL
+```
+
+Step 6 runs only the example blocks it changes. This step runs every
+`dragonfly>` example of `docs/` against the image and reports the outputs
+that do not say what the server replies. It needs no API key and writes no
+page. A full run takes about 13 minutes and starts up to 24 containers at a
+time (`--jobs 12`), about 2,100 in all. Each is removed together with the
+volume it created. `examples_known.json` holds for servers with 18 threads:
+on a machine with another number of CPUs add `--flag=--proactor_threads=18`
+(see "The machine" in the `examples_check.py` section).
+
+1. `new differences: 0` and exit code 0: nothing to do.
+2. Otherwise decide for each new difference:
+   - The page is wrong. Fix it by hand, or pass the pages to `docs_sync.py`.
+     With the same tag on both sides it makes no triage call and plans
+     exactly the listed pages. The update LLM gets the reason for each page:
+     the command, what the page shows and what the server replies.
+
+     ```sh
+     python3 tools/docsync/examples_check.py --tag $NEW $PULL --also-update-out /tmp/example_pages.txt
+     python3 tools/docsync/docs_sync.py --before $NEW --after $NEW --also-update /tmp/example_pages.txt $PULL
+     ```
+
+     Review the result as in step 6, then run the check again.
+   - The page is right, but one new server cannot reproduce the example: it
+     needs a replica, a cluster, another client, a pause or data the page does
+     not create, or it shows a placeholder such as `<sha1>`. Leave the page.
+3. When only examples of the second kind are left, accept them:
+
+   ```sh
+   python3 tools/docsync/examples_check.py --tag $NEW $PULL --update-known
+   git diff tools/docsync/examples_known.json
+   ```
+
+   The diff must show only the examples you decided to leave.
+4. Commit.
+
+### 8. Build
 
 ```sh
 yarn build
@@ -321,7 +428,8 @@ To recover:
    `build_prerelease_image.sh` refuses assets built from the old commit.
 2. Re-run `tools/docsync/build_prerelease_image.sh $NEW`.
 3. Re-run steps 2–5. Stale caches are re-captured automatically.
-4. Re-run step 6 from `--discover-only`; the old plan is refused.
+4. Re-run step 6 from `--discover-only`; the old plan is refused. Then re-run
+   step 7.
 
 ### After the release is published
 
@@ -348,7 +456,7 @@ local build until the pull works: `docker pull` replaces it.
 
 3. Compare the output. The first hash is the draft build; the second and the
    `false` are the official image. The official image is built from the same
-   commit, so the two hashes should match. If they differ, re-run steps 3–6
+   commit, so the two hashes should match. If they differ, re-run steps 3–7
    without `--skip-pull`.
 
 ## Tags, commits and unreleased versions
@@ -377,7 +485,11 @@ resolve the tag to a commit and require all inputs to agree on it
   file whose commit differs from the tag's upstream commit, or from the local
   image, or whose tag no longer exists upstream, is re-captured automatically. The same applies to a file written before
   commit tracking existed. The flags_sync source cache (`source/<tag>.json`)
-  works the same way.
+  works the same way, and is also re-parsed when the facts list a flag it was not
+  parsed for.
+  A fix to the `--helpfull` parser in `dfly_facts.py` does not make cached facts
+  stale: capture them again (`dfly_facts.py --tag $NEW $PULL`, or
+  `flags_sync.py --refresh-facts`).
 - `docs_sync.py` plans record `before_commit`/`after_commit`. Phase 2 stops
   before touching any page in these cases: either commit is no longer what its
   tag points to (re-run discover); the source, image and facts commits differ;
@@ -420,8 +532,8 @@ whose H1 is a server command, and the command lists of
 **Which categories a page shows.** The categories of the entry Dragonfly checks
 when a client sends the page's H1 as a command (`acl_model.resolve`, which follows
 `CommandRegistry::FindExtended` and `CommandId::AclTarget`; verified against
-`ACL DRYRUN` on every page of a live v2.1.0 server). Only the first two words of
-the H1 count; further words are arguments.
+`ACL DRYRUN` on every page of live v2.1.0 and v2.2.0 servers). Only the first
+two words of the H1 count; further words are arguments.
 
 - **own:** the H1 is an entry of its own: a command listed by `COMMAND`, a hidden
   command (`DFLYCLUSTER`), or an ACL subcommand (`ACL SETUSER` is registered as a
@@ -469,9 +581,27 @@ spelling `ACL CAT` returns, and `acl_model.command_acl_view` reads both.
    arguments: `XGROUP HELP <arg>` would not be routed) must allow exactly the
    resolved categories, and the `-@all` user's denial must name the resolved
    entry. A page resolved as "not a server command" must be unknown to the server.
+   - **Commands the server never denies** (`acl_model.NEVER_DENIED`: `AUTH`,
+     `HELLO`, `QUIT`, `RESET`). Since v2.2.0 a connection runs them before it is
+     authenticated, so the server does not check a user's command rules for them
+     (`IsCommandAllowed` in `src/server/acl/validator.cc`) and `ACL DRYRUN`
+     allows them for every user, the `-@all` one included. The check accepts
+     exactly that reply for these four commands, and the `Live check:` line
+     names them: their categories are the ones `ACL CAT` lists and are not
+     confirmed by `ACL DRYRUN`. On an older server they are denied like any
+     command and checked by category. Any other command that a `-@all` user may
+     run is still a disagreement (exit 3): add a command to `NEVER_DENIED` only
+     after reading the server source.
 4. **Categories page check** (exit 1, nothing written): the page exists, has
    its markers, and every category has a description in `CATEGORY_DESCRIPTIONS`.
    It runs before the LLM repair, so a run that cannot finish makes no LLM calls.
+   - The descriptions are hand-written, so they must not claim what `ACL CAT`
+     can refute. The `@slow` section therefore ends with a generated sentence
+     that names the entries in neither `@fast` nor `@slow`
+     (`speed_categories`). Up to v2.1.0 there were none; v2.2.0 gave 13 `FT.*`
+     commands only their own categories, and the old description "Every command
+     that is not in `@fast`" became false. An entry in both categories fails
+     the check.
 5. **LLM repair pass** (requires `OPENAI_API_KEY`; skipped by `--no-llm` and
    `--dry-run`) — for pages with no ACL line or several ACL lines. Container
    pages ("This is a container command for ...") carry the command's ACL line on
@@ -582,6 +712,41 @@ tokens (`~`, `=`) are skipped. A corrupted curated row name found in **neither**
 source keeps its curated label and is flagged (`unresolved-command`), never
 guessed.
 
+**Registrations and handlers — `dfly_registry.py`** (shared with
+`docs_sync.py`). A command is registered as `CI{"NAME", ...}` followed by a
+chain of calls, and one of the calls names the handler:
+
+- `.HFUNC(Get)`, `.MFUNC(Eval)`, `.SetHandler(&Fn)`, `.SetAsyncHandler(CmdFn)`,
+  in any position of the chain. Since v2.2.0 the search commands put another
+  call first: `.SetAclCategories(kSearch).HFUNC(FtCreate)`.
+- `HFUNC`/`MFUNC` are macros each file defines for itself, and the definition
+  says which function the argument stands for: `SetHandler(&Cmd##x)` gives
+  `CmdGet`, `SetHandler(&GenericFamily::x)` gives `GenericFamily::Rename`,
+  `SetHandler(HandlerFunc(this, &ServerFamily::x))` gives `ServerFamily::Client`.
+  The definition in force is the last one above the registration. A file without
+  a readable definition gets both spellings (`CmdGet`, then `Get`).
+- An entry without a handler call is an ACL-only subcommand (`CLIENT KILL`); its
+  container command runs it. `compat_sync.py` does not count entries marked
+  `CO::HIDDEN` as registered commands.
+- A command registered under its own name (`ACL SETUSER`) is read from its own
+  handler only. If its handler call is not understood, the code of `ACL` is not
+  taken in its place: the command has no source, and the rule below applies.
+- A function definition must start its line with a return type. So a call in
+  `if (!tracker.Wait(timeout)) {`, a lambda, a comment or an initializer list is
+  not taken for the body of `Wait`.
+
+**A registration the reader cannot follow stops the write.** When a command is
+registered but no implementation text is found for it (a new handler call, or a
+definition shape the reader does not know), no option can be checked. The row
+then keeps its curated text, the command is listed as an
+`unresolved-implementation` task, the run prints `ERROR: handler source not
+found for N registered command(s)` and exits 2, and `--write-table` does not
+write the page. The fix belongs in `dfly_registry.py`, never in the table. This
+rule exists because the v2.2.0 chain above hid the handlers of 13 `FT.*`
+commands from the previous reader, which then found no option missing: the run
+exited 0 with `FT.CREATE`, `FT.SEARCH`, `FT.HYBRID` and `FT.AGGREGATE` turned
+`Fully supported`.
+
 **Redis modules are mandatory.** Core Redis has no module command surfaces, so
 the tool reads the exact module versions from the Redis image's `MODULE LIST`
 (drift-proof; falls back to pinned defaults when Docker is unavailable) and loads
@@ -612,8 +777,9 @@ Artifacts under `tools/generated/compatibility/<ts>/`:
 - `assessments.json` — per-row status, `Missing:` details, and source evidence.
 - `tasks.json` — `status-change-applied` (every label change vs the curated
   table, with evidence), `missing-row` (commands absent from the table),
-  `unresolved-command` (a name in neither source — verify by hand), and
-  `placeholder-row`.
+  `unresolved-command` (a name in neither source — verify by hand),
+  `unresolved-implementation` (a registered command whose handler source was
+  not found; the run exits 2), and `placeholder-row`.
 - `unsupported_commands.{json,md}` — convenience list of unsupported commands.
 - `draft_table.md` — the recomputed table, byte-identical to what
   `--write-table` writes.
@@ -664,9 +830,13 @@ Three-stage pipeline:
      redeclare `force_epoll`, `tcp_nodelay`), the declaration from the file
      that `--helpfull` names as the flag's group is used.
      Cached in `tools/generated/source/<tag>.json` together with the
-     commit it was parsed at. The cache is re-parsed when that commit no
-     longer matches the facts, and the checkout must match the facts'
-     commit. Only loaded when the LLM polish runs.
+     commit it was parsed at and the flags it was parsed for. The cache is
+     re-parsed when that commit no longer matches the facts or when the
+     facts list a flag it does not cover, and the checkout must match the
+     facts' commit. Only loaded when the LLM polish runs.
+     The helio submodule is not checked out, so the flags that helio
+     declares (11 of the 248 at v2.2.0, among them the `--scheduler_poll_*`
+     flags) reach the model with their `--helpfull` text only.
 
 2. **Mechanical pass.**
    - **Delete** sections for flags the server no longer reports. The
@@ -696,7 +866,8 @@ Three-stage pipeline:
      value table to the description body.
    **Deterministic merge:** the page is then rebuilt from the mechanical result,
    taking from the model's output only those sections; a new flag goes after the
-   section that precedes it there. Every other byte, including the intro and the
+   section that precedes it there, or to the end of the page when the model put
+   it above every existing section. Every other byte, including the intro and the
    sections the model reworded anyway, stays as the mechanical pass left it.
    On the v2.1.0 run the model reworded 183 unchanged sections despite the prompt;
    the merge discards exactly those edits.
@@ -705,6 +876,10 @@ Three-stage pipeline:
    fails the LLM output is discarded and the mechanical-only result stays
    on disk. The raw response is saved under `tools/generated/llm_debug/`
    for inspection.
+   The validation does not read the descriptions or judge the place of a new
+   section. The run therefore ends with `=== Sections written by the LLM ===`:
+   each section taken from the model, printed next to the server's help text,
+   and for a new flag the sections it was placed between.
 
 Upstream `glog-src/` and `abseil_cpp-src/` flags are filtered out of
 auto-add (but their defaults are still corrected if a human chose to
@@ -735,8 +910,9 @@ plan, are normalized first, and paths outside `docs/` are rejected. Two phases
 driven by one command:
 
 1. **Discover** (single LLM call). Computes the Dragonfly source diff
-   between `--before` and `--after` (every commit subject + every changed
-   file with added/deleted line counts, `src/` first, never the raw diff),
+   between `--before` and `--after` (every commit with its message + every
+   changed file with added/deleted line counts, `src/` first, never the raw
+   diff),
    walks every published `.md` under `docs/` (a path part starting with `_`,
    such as `pubsub/_unsupported/`, is skipped and never planned), and asks
    OpenAI which pages plausibly
@@ -744,10 +920,23 @@ driven by one command:
    if the range has no commits and no `--also-update` pages were given. The plan is saved to
    `tools/generated/update_plans/plan_<ts>.json`.
 
+   A commit is listed as `<hash> <subject>` followed by its message body,
+   without the `Signed-off-by:`/`Co-authored-by:` trailers and cut at 1500
+   characters. The subject alone rarely names the commands whose replies
+   changed: for v2.1.0..v2.2.0 the subjects named the command of 4 of the 37
+   (commit, command page) pairs that needed an update, the messages name 24.
+   The messages make the prompt about 40% longer (35k → 50k tokens for that
+   range).
+
    An optional `--also-update FILE` adds explicit paths to the plan
    regardless of LLM judgement (one path per line, comments with `#`
    ignored). These are **forced overrides** — they are always processed
-   even if the LLM decided no change is needed.
+   even if the LLM decided no change is needed. Text after the path (a tab
+   or a space, then anything) is the reason. The update LLM reads it as
+   `update_reason`, also when the triage planned the page on its own.
+   `examples_check.py --also-update-out` writes such a file. With the same
+   tag as `--before` and `--after` the range has no commits: no triage call
+   is made and the plan holds exactly these pages.
 
 2. **Update** (one LLM session per file). For each file in the plan:
    - Read the current page.
@@ -756,6 +945,27 @@ driven by one command:
      and the `COMMAND` data captured by `dfly_facts.py`. Pages under
      `docs/command-reference/` also get the ACL categories the server checks
      for the command (`acl_model.resolve`), as information only.
+   - **Handler lookup** (`dfly_registry.py`, the reader `compat_sync.py` uses;
+     see its section for the registration forms). The handler is the one of the
+     most specific registration: the hidden command a subcommand is routed to
+     (`XGROUP HELP` → `_XGROUP_HELP`), then the two-word name (`ACL SETUSER` →
+     `AclFamily::SetUser`), then the first word, whose handler dispatches the
+     other subcommands (`CLIENT KILL` → `ServerFamily::Client`). The function
+     is the one the file's `HFUNC`/`MFUNC` definition names (`RENAME` →
+     `GenericFamily::Rename`, not `Renamer::Rename` of the same file). A body
+     over 8000 characters is truncated. A registration whose handler the
+     reader could not find does not fall back to the first word: `ACL SETUSER`
+     never gets the code of `ACL`, nor `XGROUP HELP` that of `XGROUP`, and the
+     page fails as below. Only an ACL-only entry is passed over: `CO::HIDDEN`
+     and no call chain (`CLIENT KILL`).
+   - A page under `docs/command-reference/` whose H1 the server resolves to a
+     command, but whose handler source is not found, is marked `failed` and is
+     **not sent to OpenAI**, also with `--dry-run`: the model would rewrite the
+     page without seeing the command's code. Before the first page the run
+     prints `handler source: found for N of M server commands` and a `WARNING`
+     that names the missing ones. The previous lookup returned nothing for 29
+     of the 328 commands at v2.1.0 and for 42 at v2.2.0, without a message, and
+     their pages were updated from the `COMMAND` data alone.
    - Boot a Dragonfly container at `--after` (with `--cluster_mode=emulated`
      for cluster-family commands). The image is pulled once per run, unless
      `--skip-pull` is given, and checked against the source and facts
@@ -763,8 +973,9 @@ driven by one command:
      for a page, that page is marked `failed` and left untouched. It is not
      rewritten with unverified example output. Every `docker` call has a
      timeout (a block runs under `timeout 30` inside the container), and the
-     container is removed even when a step fails. A page without examples
-     gets a container too when the LLM adds some.
+     container is removed even when a step fails, together with the anonymous
+     volume the image declares for `/data` (`docker rm -f -v`). A page without
+     examples gets a container too when the LLM adds some.
    - Pick a **sibling page** in the same directory as a *style template*
      (the shortest sibling that has H2 sections). The LLM is told to
      mirror the sibling's structural / formatting conventions and never
@@ -777,10 +988,16 @@ driven by one command:
      changed. Files added via `--also-update` get `diff_context: null` —
      they are reviewed against the **whole** current source state, with
      no implicit assumption about which area needs attention.
-   - Send the page + source + sibling style + `diff_context` (or null) to
-     OpenAI with strict rules:
+   - Build `update_reason` from what the `diff_context` does not carry: the
+     reason given with `--also-update`, and the `reason` of a plan entry that
+     was written or changed by hand. It is a lead for the LLM to verify
+     against the other inputs, not a fact to copy.
+   - Send the page + source + sibling style + `diff_context` (or null) +
+     `update_reason` (if any) to OpenAI with strict rules:
        * only assert facts the inputs support;
-       * **general-case complexity only**, no edge cases;
+       * **do NOT modify, remove or add a `**Time complexity:**` statement**
+         (the line and the lines that continue it): nothing in the inputs can
+         verify a complexity;
        * never invent options or behaviors;
        * preserve frontmatter / `<PageTitle>`;
        * preserve any human-written content the source/Docker cannot
@@ -802,17 +1019,56 @@ driven by one command:
      missing frontmatter / H1 / `<PageTitle>` / `import PageTitle`,
      dropped H2 sections, a changed front matter, a removed or changed existing
      `dragonfly>` example command or `$ redis-cli` line, a modified, removed or
-     added ACL line, and a
-     changed topology or SUBSCRIBE/MONITOR block. On any failure the run is
-     marked `failed`, the raw LLM markdown is saved to
-     `tools/generated/llm_debug/docs_sync_rejected_<file>_<ts>.md`, and
-     the file on disk is **not touched**.
-   - **Docker verification**: every changed or new ```` ```shell ```` block
-     with `dragonfly>` lines runs in **one redis-cli session**
+     added ACL line, an added or removed `**Time complexity:**` statement, and a
+     changed topology or SUBSCRIBE/MONITOR block. The raw LLM markdown is
+     saved to `tools/generated/llm_debug/docs_sync_rejected_<file>_<ts>.md`
+     and the LLM is asked **once more**, with the errors named
+     (`previous_answer_rejected`): one broken rule, such as a replaced example
+     command that fails on the server, otherwise loses every other correct
+     change to the page. If the second answer fails too
+     (`docs_sync_rejected_retry_<file>_<ts>.md`), the run is marked `failed`
+     and the file on disk is **not touched**.
+   - **Time complexity** statements are restored before that check: a
+     rewritten statement gets the page's text back, and the LLM's text is
+     reported in `time_complexity_proposals`. In the v2.2.0 run the LLM
+     rewrote the statement in 3 of 23 answers; none of the three could be
+     confirmed or refuted, and the two that reached a page were put back by
+     hand.
+   - **Docker verification**: every changed or new example block runs in
+     **one redis-cli session**
      (`docker exec -i <container> timeout 30 redis-cli --no-raw`) after
-     `FLUSHALL`, and its replies replace the output the LLM wrote:
+     `FLUSHALL`. An example block is a ```` ```shell ```` block or any other
+     fenced block with a `dragonfly>` line; fences and indentation stay as
+     written. Blocks pair with the page's blocks by content, so a block that
+     only moved is unchanged. In a changed block:
+       * a new command gets the server's reply, whatever the LLM wrote;
+       * an existing command keeps its output while the output says what the
+         server replies (`dfly_examples.compare`: equal, another order of an
+         unordered reply, other quotes, a `#` comment, sample values of a
+         reply that changes from run to run, a random pick);
+       * an existing output that the LLM changed and that does not say what
+         the server replies is replaced by the reply (`rewritten_examples`);
+       * an existing output that the LLM did not touch is replaced only when
+         the update is what makes it differ: it said what the server replied
+         before the update (the page's examples run once before the LLM
+         call), the commands before it changed, and it no longer does;
+       * any other untouched output stays, also when the server replies
+         otherwise: the reply did not change, nothing that runs before the
+         command changed, or the output differed before the update too (an
+         example that needs a pause, another client, data of an earlier
+         block, a sample id that a later command names). It is reported in
+         `example_differences`;
+       * a sample value that stays next to a reply written from this run is
+         reported in `sample_outputs`: the block then shows values of two
+         runs, which may not fit together.
+
+     The rules of the run itself:
        * command lines are sent as written: redis-cli parses quotes and `\x`
-         escapes itself;
+         escapes itself. A trailing ` # comment` of a line is not sent:
+         redis-cli has no comments, so the server would get the words as
+         arguments (`SETBIT mykey 0 1  # Enable feature` replies
+         `ERR wrong number of arguments`). A `#` inside quotes and the `#` of
+         `SORT key GET #` are arguments;
        * replies are split by an unknown-command marker
          (`__DOCSYNC_SEP_<n>__`) sent after each command, except between
          MULTI and EXEC/DISCARD/RESET, where each queued command answers one
@@ -826,8 +1082,8 @@ driven by one command:
        * redis-cli's `(N.NNs)` timing lines are dropped, so output matches
          one-shot calls; blank and `#` comment lines that end a command's
          predicted output are kept;
-       * `(error)` replies are written (a documented error case is
-         legitimate) and recorded in `example_errors`;
+       * `(error)` replies that the page shows as output (a documented error
+         case is legitimate) are recorded in `example_errors`;
        * a timeout, a lost connection, anything on redis-cli's stderr, a
          refused FLUSHALL or MULTI, or QUIT/EXIT fails the page: it is not
          written, and the LLM markdown is saved as
@@ -876,12 +1132,132 @@ and a `notes` list with everything the run noticed: which sibling style
 was used, whether `diff_context` was present, how many invocations were
 verified in Docker, blocks that did not complete, whether MDX safety wrapped
 anything, why a write was skipped. `example_errors` lists every `(error)`
-reply written into an example (`{block, command, reply}`) and
+reply a changed block shows as output (`{block, command, reply}`),
+`rewritten_examples` the existing outputs replaced by the server's reply
+(`{block, command, was, now, why}`), `example_differences` the outputs of
+changed blocks kept although the server replies otherwise
+(`{block, command, page, reply, difference, why}`),
+`sample_outputs` the sample values kept next to a reply of this run
+(`{block, command, page, reply}`),
+`time_complexity_proposals` the statements the LLM rewrote (`{kept, proposed}`),
 `unverified_blocks` the new blocks that were kept as written, and `removed_text`
 the existing prose lines the output no longer contains; the run summary prints
-all three. Failed entries also point at the saved raw LLM output under
+all of them. Failed entries also point at the saved raw LLM output under
 `tools/generated/llm_debug/` so the failure mode can be inspected without
 re-running the LLM.
+
+## examples_check.py
+
+Runs every `dragonfly>` example of `docs/` against a Dragonfly image and
+reports the outputs that do not say what the server replies. `docs_sync.py`
+runs only the blocks it changes: after the v2.2.0 sync, examples on 32 pages
+that no step had touched were still wrong, some of them since earlier
+releases. The check needs no API key and writes no page.
+
+```sh
+python3 tools/docsync/examples_check.py --tag v2.2.0
+python3 tools/docsync/examples_check.py --tag v2.2.0 --skip-pull docs/command-reference/strings
+python3 tools/docsync/examples_check.py --tag v2.2.0 --filter 'docs/command-reference/stream/*'
+python3 tools/docsync/examples_check.py --tag v2.2.0 --flag=--cluster_mode=emulated \
+    docs/command-reference/cluster-management
+python3 tools/docsync/examples_check.py --tag v2.2.0 --also-update-out /tmp/example_pages.txt
+python3 tools/docsync/examples_check.py --tag v2.2.0 --update-known
+```
+
+**What runs.** Every fenced block that has a `dragonfly>` line, whatever its
+language or indentation, with the session rules of `docs_sync.py`, but
+without `FLUSHALL`. Blocks with
+SUBSCRIBE, PSUBSCRIBE, SSUBSCRIBE or MONITOR are not run. Each page runs in
+two ways, because pages are written both ways:
+
+- **continuous**: all blocks of the page on one server, in page order (a
+  later block uses the keys of an earlier one);
+- **fresh**: every block on a server of its own.
+
+A block is judged in the way that leaves fewer commands to report (page order
+on a tie); the report says which.
+
+**Two runs.** Each way runs twice, on servers of their own, so that a reply
+that changes from run to run (an id, a timestamp, a memory size) is told
+apart from a wrong output. The second run starts 1.1 s after the first ended
+and feeds its lines 20 ms apart. A number that both runs agree on and the
+page does not show gets a third run, which waits 1.1 s before the command: a
+TTL in whole seconds is another number after the wait, a `DBSIZE` is not.
+The third run counts for these commands only. Random picks (`SPOP`,
+`SRANDMEMBER`, `ZRANDMEMBER`, `HRANDFIELD`, `RANDOMKEY`) and what follows
+them in the session are compared by layout only, because two runs can pick
+the same member.
+
+**Classes** (`dfly_examples.compare`). Not reported: `same`, `comment` (the
+page adds a `#` comment), `format` (quotes, alignment), `order` (another
+order of an unordered reply), `volatile` (sample values of a reply that
+changes from run to run), `bare` (the page shows no output). Reported:
+`number`, `nodata` (the page shows data, the server has none), `mismatch`,
+`volatile-shape` (a changing reply that the page's output is no sample of:
+another number of elements, another type, or other text around the digits
+of a line, such as a field that a `CLIENT INFO` line on the page lacks),
+`error`, `error-text`, `bare-error` (the server replies an error where the
+page shows no output), `failed` (the command has no reply that can be
+trusted, see "Failed sessions").
+
+**Failed sessions.** A block whose redis-cli session did not end as planned
+is never counted as checked, also when a reply came for every command:
+
+- after a timeout (30 s) the commands from the one that did not return are
+  `failed`; the replies before it count;
+- when redis-cli wrote to stderr or exited with an error, every command of
+  the block is `failed`: redis-cli may have lost the connection, dropped a
+  reply and gone on in a new connection without the state of the block, so
+  no reply of the session can be trusted (the rule `docs_sync.py` applies to
+  a changed block);
+- when output came after the last reply, the last command is `failed`.
+
+The report prints the reason under each such command (`block: ...`).
+
+**Known differences.** `tools/docsync/examples_known.json` lists the reported
+differences that were reviewed and left: examples that need a replica, a
+cluster, another client, a pause or data the page does not create, and
+placeholders. A run prints only differences that are not in the file and
+exits with 1 when there are any (0: none, 2: a page could not be checked).
+An entry matches by page, command, kind (differs, error, failed) and the
+layout of the server's reply. In the layout digits are masked and a
+`name:value` line of `INFO` counts by its name, so an id, a time, a size or
+a counter does not change it; a reply whose layout itself changes from run
+to run (a random string) is not compared. So a known difference is reported
+again when the server starts to reply something else: another error text, a
+new field, another nesting. `--update-known`
+rewrites the entries of the checked pages with what the run found, keeping
+any `why` text that was added by hand; run it after the review, and read its
+`git diff`. Known entries that no longer occur are listed in every run.
+
+**What the check does not see.** It compares the output under a
+`dragonfly>` command and nothing else: not the prose, not output shown
+without a prompt (the messages another client receives), not blocks with
+another prompt. Inside a known difference it sees that the server's reply
+changed, not that the page's output is wrong: an example that needs a
+replica can show a wrong value for as long as it is listed. In a reply
+that changes from run to run, a value that the two runs give differently is
+compared by its type, and by the text around its digits when the runs differ
+in digits only: another id or counter on the page is a sample, a wrong
+random string is not seen. The check complements the discover phase of
+`docs_sync.py` and the review of the pages; it does not replace them.
+
+**The machine.** A server starts one thread per CPU it may use, and a few
+replies follow the number of threads: `MEMORY ARENA SUMMARY`,
+`MEMORY DEFRAGMENT`, `MEMORY DEFRAGMENT-SEGMENTS` and `FT.PROFILE` grow with
+it, and the order of `FT.SEARCH` results without `SORTBY` changes with it.
+`examples_known.json` was written with 18 server threads (2026-12-10). With 4
+threads a full run reports 20 new differences on 5 pages: six known entries
+whose reply has another length, and 14 `FT.SEARCH` outputs of
+`search/query-syntax.md` in another order. On a machine with another number
+of CPUs pass `--flag=--proactor_threads=18`: with servers limited to 4 CPUs
+these five pages then show no new difference.
+
+**Output.** The report is printed and saved to
+`tools/generated/examples/check_<tag>_<ts>.json` (every command with the
+page's output, both replies, the class and the way the block ran).
+`--also-update-out FILE` writes the pages with new differences as
+`path<TAB>reason` lines for `docs_sync.py --also-update`.
 
 ## dfly_facts.py (helper)
 
@@ -894,7 +1270,12 @@ Sync scripts call this on demand and reuse the cached file while its
 `meta.dragonfly_commit` still matches the tag (see "Tags, commits and
 unreleased versions"). The capture aborts if the image was built from a
 different commit than the tag, if `dragonfly --version` carries no build SHA,
-or if `--helpfull` yields no flags. `meta` also
+if `--helpfull` yields no flags, or if it has a flag entry the parser cannot
+read (`cannot parse N flag(s) of dragonfly --helpfull: ...`): `flags_sync.py`
+deletes the section of every flag the facts do not list and never adds a section
+for a flag they lack. Until the v2.2.0 sync the parser accepted lowercase names
+only and skipped `--MAXSEARCHRESULTS` without a message, so `flags.md` had no
+section for it. `meta` also
 records `dragonfly_version`, `image_id` and `image_local_build`. It can also be
 run by hand:
 

@@ -1,0 +1,291 @@
+{
+  "about": "Examples whose output differs from a live server, reviewed and left as they are: they need a replica, a cluster, another client, a pause or data the page does not create, or they show a placeholder. examples_check.py reports only differences that are not listed here. `difference` is the class the check gave it. `reply` identifies the layout of the server's reply (digits masked, values of INFO fields left out); null when the layout itself changes from run to run. Rewrite this file with --update-known after a review.",
+  "tag": "v2.2.0",
+  "pages": {
+    "docs/command-reference/acl/list.md": [
+      {"command": "ACL LIST", "difference": "mismatch", "reply": "11e0309da4"}
+    ],
+    "docs/command-reference/acl/load.md": [
+      {"command": "ACL LOAD", "difference": "error", "reply": "1f8665d2b1"}
+    ],
+    "docs/command-reference/acl/log.md": [
+      {"command": "ACL LOG", "difference": "nodata", "reply": "4f083ea232"}
+    ],
+    "docs/command-reference/acl/save.md": [
+      {"command": "ACL SAVE", "difference": "error", "reply": "1f8665d2b1"}
+    ],
+    "docs/command-reference/acl/setuser.md": [
+      {"command": "ACL LIST", "difference": "mismatch", "reply": "1dd9c325cb"}
+    ],
+    "docs/command-reference/acl/users.md": [
+      {"command": "ACL USERS", "difference": "mismatch", "reply": "6229aabf4b"}
+    ],
+    "docs/command-reference/bloom-filter/bf.loadchunk.md": [
+      {"command": "BF.MEXISTS visitors-copy alice bob carol", "difference": "number", "reply": "35bfd17439"}
+    ],
+    "docs/command-reference/cluster-management/cluster-help.md": [
+      {"command": "CLUSTER HELP", "difference": "error", "reply": "ec207e64b2"}
+    ],
+    "docs/command-reference/cluster-management/cluster-info.md": [
+      {"command": "CLUSTER INFO", "difference": "mismatch", "reply": "0d8f328a55"}
+    ],
+    "docs/command-reference/cluster-management/cluster-keyslot.md": [
+      {"command": "CLUSTER KEYSLOT somekey", "difference": "error", "reply": "ec207e64b2"},
+      {"command": "CLUSTER KEYSLOT {user1}.following", "difference": "error", "reply": "ec207e64b2"},
+      {"command": "CLUSTER KEYSLOT {user1}.followers", "difference": "error", "reply": "ec207e64b2"}
+    ],
+    "docs/command-reference/cluster-management/cluster-myid.md": [
+      {"command": "CLUSTER MYID", "difference": "error", "reply": "ec207e64b2"}
+    ],
+    "docs/command-reference/cluster-management/cluster-nodes.md": [
+      {"command": "CLUSTER NODES", "difference": "mismatch", "reply": "0d8f328a55"}
+    ],
+    "docs/command-reference/cluster-management/cluster-shards.md": [
+      {"command": "CLUSTER SHARDS", "difference": "error", "reply": "ec207e64b2"}
+    ],
+    "docs/command-reference/cluster-management/cluster-slots.md": [
+      {"command": "CLUSTER SLOTS", "difference": "error", "reply": "ec207e64b2"}
+    ],
+    "docs/command-reference/cluster-management/cluster.md": [
+      {"command": "CLUSTER MYSHARDID", "difference": "error-text", "reply": "ec207e64b2"},
+      {"command": "CLUSTER COUNTKEYSINSLOT 7000", "difference": "error-text", "reply": "ec207e64b2"}
+    ],
+    "docs/command-reference/cluster-management/dflycluster-config.md": [
+      {"command": "CLUSTER MYID", "difference": "error", "reply": "ec207e64b2"},
+      {"command": "SET foo bar", "difference": "mismatch", "reply": "9ce3bd4224"},
+      {"command": "DFLYCLUSTER CONFIG '[{\"slot_ranges\":[{\"start\":0,\"end\":16383}],\"master\":{\"id\":\"d2f90c64b7a89bc60edb3a7ceb5d66eb10f32184\",\"ip\":\"192.168.215.30\",\"port\":6379},\"replicas\":[]}]'", "difference": "error", "reply": "d77b2cf29f"},
+      {"command": "DFLYCLUSTER CONFIG '[{\"slot_ranges\":[{\"start\":0,\"end\":8191}],\"master\":{\"id\":\"d2f90c64b7a89bc60edb3a7ceb5d66eb10f32184\",\"ip\":\"192.168.215.30\",\"port\":6379},\"replicas\":[]}]'", "difference": "error-text", "reply": "d77b2cf29f"}
+    ],
+    "docs/command-reference/cluster-management/dflycluster-getslotinfo.md": [
+      {"command": "DFLYCLUSTER GETSLOTINFO SLOTS 1 12", "difference": "error", "reply": "d77b2cf29f"}
+    ],
+    "docs/command-reference/cluster-management/dflycluster-slot-migration-status.md": [
+      {"command": "DFLYCLUSTER SLOT-MIGRATION-STATUS", "difference": "error", "reply": "d77b2cf29f"}
+    ],
+    "docs/command-reference/cluster-management/readonly.md": [
+      {"command": "GET user:1000", "difference": "nodata", "reply": "c713dcb637"},
+      {"command": "SET user:1000 bob", "difference": "mismatch", "reply": "9ce3bd4224"}
+    ],
+    "docs/command-reference/cluster-management/readwrite.md": [
+      {"command": "READWRITE", "difference": "error", "reply": "ec207e64b2"}
+    ],
+    "docs/command-reference/generic/evalsha-ro.md": [
+      {"command": "SCRIPT LOAD \"return redis.call('GET', KEYS[1])\"", "difference": "mismatch", "reply": "f36a615cce"},
+      {"command": "EVALSHA_RO \"<sha1>\" 1 mykey", "difference": "error", "reply": "5b5760b95a"},
+      {"command": "SCRIPT LOAD \"redis.call('SET', KEYS[1], 'x'); return 1\"", "difference": "mismatch", "reply": "741564382a"},
+      {"command": "EVALSHA_RO \"<sha1>\" 1 mykey", "difference": "error-text", "reply": "5b5760b95a"}
+    ],
+    "docs/command-reference/generic/fieldexpire.md": [
+      {"command": "HGETALL mykey", "difference": "mismatch", "reply": "1e07356869"}
+    ],
+    "docs/command-reference/generic/scan.md": [
+      {"command": "scan 0", "difference": "mismatch", "reply": "8256ce110c"},
+      {"command": "scan 17", "difference": "mismatch", "reply": "8256ce110c"},
+      {"command": "scan 0 MATCH *11*", "difference": "mismatch", "reply": "8256ce110c"},
+      {"command": "scan 288 MATCH *11*", "difference": "number", "reply": "8256ce110c"},
+      {"command": "scan 224 MATCH *11*", "difference": "number", "reply": "8256ce110c"},
+      {"command": "scan 80 MATCH *11*", "difference": "number", "reply": "8256ce110c"},
+      {"command": "scan 176 MATCH *11* COUNT 1000", "difference": "mismatch", "reply": "8256ce110c"}
+    ],
+    "docs/command-reference/generic/wait.md": [
+      {"command": "WAIT 1 100", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "WAIT 5 100", "difference": "number", "reply": "61aa4a51fc"}
+    ],
+    "docs/command-reference/hashes/hexpire.md": [
+      {"command": "HGETALL mykey", "difference": "mismatch", "reply": "1e07356869"}
+    ],
+    "docs/command-reference/pubsub/publish.md": [
+      {"command": "PUBLISH \"hello\" message1", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "PUBLISH \"hllo\" message2", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "PUBLISH \"heello\" message3", "difference": "number", "reply": "61aa4a51fc"}
+    ],
+    "docs/command-reference/pubsub/pubsub-channels.md": [
+      {"command": "PUBSUB CHANNELS", "difference": "nodata", "reply": "4f083ea232"},
+      {"command": "PUBSUB CHANNELS h*llo", "difference": "nodata", "reply": "4f083ea232"},
+      {"command": "PUBSUB CHANNELS h?llo", "difference": "nodata", "reply": "4f083ea232"}
+    ],
+    "docs/command-reference/pubsub/punsubscribe.md": [
+      {"command": "PUBLISH hello message", "difference": "nodata", "reply": "61aa4a51fc"},
+      {"command": "PUBLISH hello message2", "difference": "nodata", "reply": "61aa4a51fc"}
+    ],
+    "docs/command-reference/pubsub/subscribe.md": [
+      {"command": "PUBLISH ab[c] message", "difference": "number", "reply": "61aa4a51fc"}
+    ],
+    "docs/command-reference/pubsub/unsubscribe.md": [
+      {"command": "PUBLISH bar message", "difference": "nodata", "reply": "61aa4a51fc"}
+    ],
+    "docs/command-reference/search/ft._list.md": [
+      {"command": "FT._LIST", "difference": "nodata", "reply": "4f083ea232"}
+    ],
+    "docs/command-reference/search/ft.aggregate.md": [
+      {"command": "FT.AGGREGATE products \"*\" GROUPBY 1 @category REDUCE COUNT 0 AS count", "difference": "bare-error", "reply": "1d2fa00dc2"},
+      {"command": "FT.AGGREGATE products \"*\" GROUPBY 1 @category REDUCE AVG 1 @price AS avg_price", "difference": "bare-error", "reply": "1d2fa00dc2"}
+    ],
+    "docs/command-reference/search/ft.dropindex.md": [
+      {"command": "FT.DROPINDEX idx", "difference": "error", "reply": "c5e779fb4e"},
+      {"command": "FT.DROPINDEX idx DD", "difference": "error", "reply": "c5e779fb4e"}
+    ],
+    "docs/command-reference/search/ft.profile.md": [
+      {"command": "FT.PROFILE idx SEARCH QUERY \"@category:{default}\"", "difference": "volatile-shape", "reply": "ed2588ab11"}
+    ],
+    "docs/command-reference/search/ft.search.md": [
+      {"command": "FT.SEARCH books-idx \"wizard\"", "difference": "bare-error", "reply": "3d097cc9fe"},
+      {"command": "FT.SEARCH books-idx \"@title:dogs\"", "difference": "bare-error", "reply": "3d097cc9fe"},
+      {"command": "FT.SEARCH books-idx \"@published_at:[2020 2021]\"", "difference": "bare-error", "reply": "3d097cc9fe"},
+      {"command": "FT.SEARCH books-idx \"@title:space @categories:{science}\"", "difference": "bare-error", "reply": "3d097cc9fe"},
+      {"command": "FT.SEARCH books-idx \"python\" LIMIT 10 10 RETURN 1 title", "difference": "bare-error", "reply": "3d097cc9fe"},
+      {"command": "FT.SEARCH books-idx \"python\" RETURN 3 $.book.price AS price", "difference": "bare-error", "reply": "3d097cc9fe"},
+      {"command": "FT.SEARCH books-idx \"python\" FILTER price 10 50", "difference": "bare-error", "reply": "3d097cc9fe"},
+      {"command": "FT.SEARCH books-idx \"python\" WITHSCORES", "difference": "bare-error", "reply": "3d097cc9fe"},
+      {"command": "FT.SEARCH books-idx \"python\" WITHSCORES SCORER TFIDF", "difference": "bare-error", "reply": "3d097cc9fe"}
+    ],
+    "docs/command-reference/search/ft.synupdate.md": [
+      {"command": "FT.SYNUPDATE idx synonym hello hi shalom", "difference": "error", "reply": "c5e779fb4e"},
+      {"command": "FT.SYNUPDATE idx synonym SKIPINITIALSCAN hello hi shalom", "difference": "error", "reply": "c5e779fb4e"}
+    ],
+    "docs/command-reference/server-management/client-id.md": [
+      {"command": "CLIENT ID", "difference": "number", "reply": "61aa4a51fc"}
+    ],
+    "docs/command-reference/server-management/client-kill.md": [
+      {"command": "CLIENT KILL 127.0.0.1:6380", "difference": "error", "reply": "1838699d3b"},
+      {"command": "CLIENT KILL ADDR 10.0.0.5:6379", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "CLIENT KILL LADDR 127.0.0.1:6379", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "CLIENT KILL ID 42", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "CLIENT KILL TYPE pubsub", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "CLIENT KILL USER alice TYPE normal", "difference": "error", "reply": "f3aae836b3"}
+    ],
+    "docs/command-reference/server-management/client-tracking.md": [
+      {"command": "GET user_count", "difference": "mismatch", "reply": "a36fb2e57a"}
+    ],
+    "docs/command-reference/server-management/client-trackinginfo.md": [
+      {"command": "HELLO 3", "difference": "mismatch", "reply": "e7fe2ee76c"}
+    ],
+    "docs/command-reference/server-management/command-count.md": [
+      {"command": "COMMAND COUNT", "difference": "number", "reply": "61aa4a51fc"}
+    ],
+    "docs/command-reference/server-management/command.md": [
+      {"command": "COMMAND", "difference": "mismatch", "reply": "30054581c4"}
+    ],
+    "docs/command-reference/server-management/hello.md": [
+      {"command": "HELLO", "difference": "mismatch", "reply": "bc33cbfa89"},
+      {"command": "HELLO 3", "difference": "mismatch", "reply": "e7fe2ee76c"}
+    ],
+    "docs/command-reference/server-management/info.md": [
+      {"command": "INFO", "difference": "volatile-shape", "reply": "a85846ff15"}
+    ],
+    "docs/command-reference/server-management/memory-arena.md": [
+      {"command": "MEMORY ARENA", "difference": "volatile-shape", "reply": "1470dac052"},
+      {"command": "MEMORY ARENA SUMMARY", "difference": "volatile-shape", "reply": "5894b26709"},
+      {"command": "MEMORY ARENA 99", "difference": "error-text", "reply": "960a9e3868"}
+    ],
+    "docs/command-reference/server-management/memory-decommit.md": [
+      {"command": "INFO memory", "difference": "volatile-shape", "reply": "19698d56da"}
+    ],
+    "docs/command-reference/server-management/memory-defragment-segments.md": [
+      {"command": "DBSIZE", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "MEMORY DEFRAGMENT-SEGMENTS", "difference": "mismatch", "reply": "0b9156352a"}
+    ],
+    "docs/command-reference/server-management/memory-defragment.md": [
+      {"command": "DBSIZE", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "INFO memory", "difference": "volatile-shape", "reply": "19698d56da"},
+      {"command": "MEMORY DEFRAGMENT", "difference": "mismatch", "reply": "0b9156352a"},
+      {"command": "MEMORY DEFRAGMENT", "difference": "mismatch", "reply": "a7df21b4a0"},
+      {"command": "MEMORY DEFRAGMENT 0.5", "difference": "mismatch", "reply": "0b9156352a"}
+    ],
+    "docs/command-reference/server-management/memory-stats.md": [
+      {"command": "MEMORY STATS", "difference": "number", "reply": "5938728422"},
+      {"command": "MEMORY STATS", "difference": "mismatch", "reply": "5938728422"}
+    ],
+    "docs/command-reference/server-management/memory-usage.md": [
+      {"command": "STRLEN bigstr", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "MEMORY USAGE bigstr", "difference": "nodata", "reply": "c713dcb637"},
+      {"command": "LLEN biglist", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "MEMORY USAGE biglist", "difference": "nodata", "reply": "c713dcb637"},
+      {"command": "MEMORY USAGE kkkkkkkk...kkk", "difference": "nodata", "reply": "c713dcb637"},
+      {"command": "MEMORY USAGE kkkkkkkk...kkk WITHOUTKEY", "difference": "nodata", "reply": "c713dcb637"}
+    ],
+    "docs/command-reference/server-management/replicaof.md": [
+      {"command": "REPLICAOF 127.0.0.1 6799", "difference": "error", "reply": "ec49c6c8a8"}
+    ],
+    "docs/command-reference/server-management/repltakeover.md": [
+      {"command": "ROLE", "difference": "mismatch", "reply": "9e63d09cf8"},
+      {"command": "GET greeting", "difference": "nodata", "reply": "c713dcb637"},
+      {"command": "REPLTAKEOVER 0", "difference": "mismatch", "reply": "9ce3bd4224"},
+      {"command": "REPLTAKEOVER 10", "difference": "mismatch", "reply": "9ce3bd4224"}
+    ],
+    "docs/command-reference/server-management/save.md": [
+      {"command": "SAVE DF s3://bucket/folder my_dump", "difference": "error", "reply": "56057ac88a"}
+    ],
+    "docs/command-reference/sorted-sets/bzpopmax.md": [
+      {"command": "BZPOPMAX somezset 0", "difference": "failed", "reply": null}
+    ],
+    "docs/command-reference/stream/xack.md": [
+      {"command": "XACK mystream mygroup \"1609097574170-0\"", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "XACK mystream mygroup \"1609097574171-0\" \"1609097574172-0\"", "difference": "number", "reply": "61aa4a51fc"}
+    ],
+    "docs/command-reference/stream/xadd.md": [
+      {"command": "XADD mystream \"1735929311498-1\" sensor-id 1237 temperature 20.2", "difference": "error", "reply": "31dbdedc29"},
+      {"command": "XADD mystream \"1735929311498-*\" sensor-id 1237 temperature 20.3", "difference": "error", "reply": "31dbdedc29"}
+    ],
+    "docs/command-reference/stream/xautoclaim.md": [
+      {"command": "XAUTOCLAIM mystream mygroup consumer-2 5000 0", "difference": "mismatch", "reply": "299d2a7204"},
+      {"command": "XAUTOCLAIM mystream mygroup consumer-2 2000 0 COUNT 2", "difference": "mismatch", "reply": "299d2a7204"}
+    ],
+    "docs/command-reference/stream/xclaim.md": [
+      {"command": "XCLAIM mystream mygroup consumer-2 10000 \"1629392070655-0\"", "difference": "nodata", "reply": "4f083ea232"},
+      {"command": "XCLAIM mystream mygroup consumer-2 10000 \"1629392070655-0\" JUSTID", "difference": "nodata", "reply": "4f083ea232"},
+      {"command": "XCLAIM mystream mygroup consumer-2 10000 \"1629392070655-0\" IDLE 5000 RETRYCOUNT 2", "difference": "nodata", "reply": "4f083ea232"}
+    ],
+    "docs/command-reference/stream/xdel.md": [
+      {"command": "XDEL mystream \"1527845627383-0\"", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "XRANGE mystream - +", "difference": "volatile-shape", "reply": "329218978d"},
+      {"command": "XDEL mystream \"1527845627383-1\" \"1527845627383-3\"", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "XRANGE mystream - +", "difference": "volatile-shape", "reply": "b8500306da"}
+    ],
+    "docs/command-reference/stream/xgroup-create.md": [
+      {"command": "XGROUP CREATE mystream mygroup $", "difference": "error", "reply": "335d952e3f"},
+      {"command": "XGROUP CREATE mystream mygroup \"1609459200000-0\"", "difference": "error", "reply": "335d952e3f"}
+    ],
+    "docs/command-reference/stream/xgroup-delconsumer.md": [
+      {"command": "XACK mystream mygroup \"1530105600018-0\"", "difference": "number", "reply": "61aa4a51fc"},
+      {"command": "XGROUP DELCONSUMER mystream mygroup consumer-1", "difference": "number", "reply": "61aa4a51fc"}
+    ],
+    "docs/command-reference/stream/xgroup-setid.md": [
+      {"command": "XREADGROUP GROUP mygroup consumer-1 COUNT 1 STREAMS mystream >", "difference": "volatile-shape", "reply": "b9c6215460"}
+    ],
+    "docs/command-reference/stream/xpending.md": [
+      {"command": "XPENDING mystream mygroup IDLE 10000 - + 10", "difference": "nodata", "reply": "4f083ea232"}
+    ],
+    "docs/command-reference/stream/xread.md": [
+      {"command": "XREAD COUNT 1 STREAMS mystream \"1752099700000-0\"", "difference": "volatile-shape", "reply": "2899f7212b"}
+    ],
+    "docs/command-reference/stream/xtrim.md": [
+      {"command": "XTRIM mystream MINID \"1609459200001-0\"", "difference": "number", "reply": "61aa4a51fc"}
+    ],
+    "docs/command-reference/strings/mget.md": [
+      {"command": "MGET key_expiring key_persistent", "difference": "mismatch", "reply": "64b7a90b21"}
+    ],
+    "docs/command-reference/strings/psetex.md": [
+      {"command": "GET mykey", "difference": "mismatch", "reply": "a1f2fbfe2c"},
+      {"command": "GET cart:user123", "difference": "mismatch", "reply": "9ecccf94a2"}
+    ],
+    "docs/managing-dragonfly/acl.md": [
+      {"command": "PING", "difference": "mismatch", "reply": "23d177ba38"},
+      {"command": "AUTH alice my-token", "difference": "error", "reply": "18198ae7e7"},
+      {"command": "ACL WHOAMI", "difference": "mismatch", "reply": "2be8cb9754"}
+    ],
+    "docs/managing-dragonfly/aof.md": [
+      {"command": "GET key:1", "difference": "nodata", "reply": "c713dcb637"},
+      {"command": "SAVE RDB", "difference": "mismatch", "reply": "9ce3bd4224"},
+      {"command": "SAVE DF fixed-name", "difference": "mismatch", "reply": "9ce3bd4224"},
+      {"command": "REPLICAOF 10.0.0.2 6379", "difference": "error", "reply": "e829047e5f"}
+    ],
+    "docs/managing-dragonfly/replication.md": [
+      {"command": "ROLE", "difference": "mismatch", "reply": "9e63d09cf8"},
+      {"command": "REPLICAOF hostname_or_IP port", "difference": "bare-error", "reply": "abc3f87b27"},
+      {"command": "REPLICAOF PRIMARY_HOST 6379", "difference": "bare-error", "reply": "a0aef0b2af"},
+      {"command": "REPLICAOF PRIMARY_HOST 6380", "difference": "bare-error", "reply": "a0aef0b2af"},
+      {"command": "INFO REPLICATION", "difference": "volatile-shape", "reply": "62626696bd"}
+    ]
+  }
+}

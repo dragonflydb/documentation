@@ -7,7 +7,7 @@ and the source code at the new tag as factual ground truth.
 
 Phase 1 — Discover:
   * Compute the source-tree diff between <before> and <after> in the
-    Dragonfly checkout (commit subjects + per-file stat — never the raw
+    Dragonfly checkout (commit messages + per-file stat — never the raw
     diff, which is too noisy and too big).
   * Walk every .md under docs/ and build an index of (path, H1, first
     descriptive paragraph).
@@ -49,6 +49,7 @@ CLI:
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import os
 import re
@@ -61,6 +62,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from fnmatch import fnmatch
 from pathlib import Path
+from typing import Iterable
 
 try:
     from .openai_llm import (
@@ -80,10 +82,12 @@ except ImportError:  # Direct execution: python tools/docsync/docs_sync.py
     )
 
 try:
-    from . import acl_model, dfly_refs
+    from . import acl_model, dfly_examples, dfly_refs, dfly_registry
 except ImportError:
     import acl_model
+    import dfly_examples
     import dfly_refs
+    import dfly_registry
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCS_DIR = REPO_ROOT / "docs"
@@ -106,10 +110,13 @@ DRAGONFLY_IMAGE = "docker.dragonflydb.io/dragonflydb/dragonfly"
 DISCOVER_MODEL = configured_model(DEFAULT_BALANCED_MODEL)
 UPDATE_MODEL = configured_model()
 DISCOVER_MAX_TOKENS = 24000
-# The discover prompt lists every commit subject and changed file. The caps only
+# The discover prompt lists every commit and changed file. The caps only
 # guard against a pathological range; hitting one prints a warning.
 DISCOVER_MAX_COMMITS = 1000
 DISCOVER_MAX_FILES = 2000
+# A commit is listed with its message: the subject line rarely names the
+# commands whose replies changed, the body does. Longer bodies are cut.
+DISCOVER_MAX_BODY_CHARS = 1500
 UPDATE_MAX_TOKENS = 48000
 PING_TIMEOUT_S = 30
 
@@ -249,6 +256,14 @@ def collect_source_diff_summary(before: str, after: str) -> dict:
           f"{after} @ {dfly_refs.short(after_commit)}")
     log = run(["git", "log", "--no-merges", "--pretty=%h %s",
                f"{before_commit}..{after_commit}"], cwd=DRAGONFLY_CHECKOUT).stdout
+    # A body holds newlines and any punctuation: NUL and RS separate the fields.
+    bodies = run(["git", "log", "--no-merges", "--pretty=format:%h%x00%b%x1e",
+                  f"{before_commit}..{after_commit}"], cwd=DRAGONFLY_CHECKOUT).stdout
+    commit_bodies = {}
+    for record in bodies.split("\x1e"):
+        commit, _, body = record.strip("\n").partition("\x00")
+        if commit and body.strip():
+            commit_bodies[commit] = body.strip()
     # --numstat prints full paths (--stat shortens long ones to ".../"), and
     # --no-renames lists a rename as delete + add instead of "{old => new}".
     numstat = run(["git", "diff", "--numstat", "--no-renames",
@@ -263,6 +278,7 @@ def collect_source_diff_summary(before: str, after: str) -> dict:
         "before_commit": before_commit,
         "after_commit": after_commit,
         "commits": [l for l in log.splitlines() if l.strip()],
+        "commit_bodies": commit_bodies,
         "files": files,
         "files_changed": [f["path"] for f in files],
     }
@@ -316,8 +332,12 @@ def call_llm_streaming(client, system_prompt: str, user_text: str,
 DISCOVER_SYSTEM = """\
 You triage which documentation pages need updating after a Dragonfly DB
 release. You receive a summary of source-code changes between two tags
-(commit subjects + per-file stat) and an index of every Markdown page
+(commit messages + per-file stat) and an index of every Markdown page
 under docs/.
+
+Read the whole message of each commit, not only its first line: the body
+names the commands whose replies, arguments or errors changed. The page of
+such a command is a candidate even when the first line does not name it.
 
 Decide, for each page, whether the source changes plausibly require an
 update. Be conservative: only flag a page when there is a credible link
@@ -371,14 +391,30 @@ def omitted_note(total: int, kept: int, what: str) -> str:
     return f"... {total - kept} more {what} omitted"
 
 
+# Trailers name people (`Signed-off-by: Name <email>`); the triage needs none.
+COMMIT_TRAILER_RE = re.compile(r"^[A-Za-z][A-Za-z-]*-by:", re.IGNORECASE)
+
+
+def commit_with_message(line: str, bodies: dict[str, str]) -> str:
+    """A `<hash> <subject>` line followed by the commit body, indented and cut
+    at DISCOVER_MAX_BODY_CHARS."""
+    body = "\n".join(text for text in bodies.get(line.split(" ", 1)[0], "").splitlines()
+                     if text.strip() and not COMMIT_TRAILER_RE.match(text.strip()))
+    if len(body) > DISCOVER_MAX_BODY_CHARS:
+        body = body[:DISCOVER_MAX_BODY_CHARS].rstrip() + " ... (message cut)"
+    return line + "".join(f"\n    {text}" for text in body.splitlines())
+
+
 def build_discover_prompt(diff: dict, md_index: list[dict]) -> str:
     commits = diff["commits"]
+    bodies = diff.get("commit_bodies", {})
     # Server source first, so a capped list never drops it for fuzz seeds/CI files.
     files = sorted(diff["files"], key=lambda f: not f["path"].startswith("src/"))
     parts = [
         f"=== source diff summary {diff['before']}..{diff['after']} ===",
-        f"commits ({len(commits)}):",
-        "\n".join(commits[:DISCOVER_MAX_COMMITS]),
+        f"commits ({len(commits)}), each with its message (cut at "
+        f"{DISCOVER_MAX_BODY_CHARS} characters):",
+        "\n".join(commit_with_message(line, bodies) for line in commits[:DISCOVER_MAX_COMMITS]),
         omitted_note(len(commits), DISCOVER_MAX_COMMITS, "commits"),
         "",
         f"files_changed ({len(files)}; +added -deleted lines, src/ first):",
@@ -396,7 +432,10 @@ def build_discover_prompt(diff: dict, md_index: list[dict]) -> str:
     return "\n".join(p for p in parts if p)
 
 
-def discover_phase(before: str, after: str, also_update: list[str],
+MANUAL_REASON = "manual override (--also-update)"
+
+
+def discover_phase(before: str, after: str, also_update: list[str | tuple[str, str]],
                    md_filter: str, dry_run: bool = False) -> dict:
     print(f"\n[Phase 1] Discover updates needed between {before} and {after}")
     diff = collect_source_diff_summary(before, after)
@@ -465,23 +504,28 @@ def discover_phase(before: str, after: str, also_update: list[str],
         entry["diff_context"] = build_diff_context(diff, related, reason)
 
     if also_update:
-        existing_paths = {e["path"] for e in plan["files_to_update"]}
-        for path in also_update:
+        planned = {e["path"]: e for e in plan["files_to_update"]}
+        for item in also_update:
+            path, reason = (item, "") if isinstance(item, str) else item
             path = plannable_path(path, "--also-update")
             if not path:
                 continue
             plan["manual_overrides"].append(path)
-            if path in existing_paths:
+            if path in planned:
                 # The path was already in the LLM-discovered list; keep the
                 # diff_context that we built for it. Do NOT downgrade it to
-                # null, because the diff context is genuine evidence.
+                # null, because the diff context is genuine evidence. A reason
+                # given with --also-update is sent to the update LLM as well.
+                if reason:
+                    planned[path]["manual_reason"] = reason
                 continue
-            plan["files_to_update"].append({
+            planned[path] = {
                 "path": path,
-                "reason": "manual override (--also-update)",
+                "reason": reason or MANUAL_REASON,
                 "related_source_files": [],
                 "diff_context": None,
-            })
+            }
+            plan["files_to_update"].append(planned[path])
 
     if dry_run:
         print("\n  (dry-run — plan not saved)")
@@ -503,81 +547,86 @@ def discover_phase(before: str, after: str, also_update: list[str],
 
 # --- Source extraction (for Phase 2) ----------------------------------------
 
-def _find_balanced(text: str, open_pos: int) -> int:
-    open_c = text[open_pos]
-    close_c = {"{": "}", "(": ")"}.get(open_c)
-    if not close_c:
-        return -1
-    depth = 0
-    in_str: str | None = None
-    i = open_pos
-    while i < len(text):
-        c = text[i]
-        if in_str:
-            if c == "\\" and i + 1 < len(text):
-                i += 2
+HANDLER_BODY_MAX_CHARS = 8000
+
+# name -> (file, its text, registration)
+Registrations = dict[str, tuple[Path, str, dfly_registry.Registration]]
+
+
+def command_registrations(src_root: Path) -> Registrations:
+    """The commands of the Dragonfly checkout by their registered names
+    (dfly_registry.py reads the registration). Test files are skipped. A hidden
+    entry with no call chain is ACL-only (`CLIENT KILL`) and is left out: its
+    container command runs it. Every other entry stays, also when no handler
+    was read from its chain: the container's code is not its source."""
+    found: Registrations = {}
+    src = src_root / "src"
+    for path in sorted(p for pattern in ("*.cc", "*.h") for p in src.rglob(pattern)):
+        if "_test" in path.name:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if "CI{" not in text:
+            continue
+        for reg in dfly_registry.iter_registrations(text):
+            if reg.calls or not reg.hidden:
+                found.setdefault(acl_model.normalise_name(reg.command), (path, text, reg))
+    return found
+
+
+def handler_names(command: str) -> list[str]:
+    """Registered names whose handler runs `command`, most specific first: the
+    hidden command a subcommand is routed to (XGROUP HELP -> _XGROUP_HELP), a
+    subcommand registered with its own handler (ACL SETUSER), then the first
+    word, whose handler dispatches every other subcommand (CLIENT KILL)."""
+    words = acl_model.normalise_name(command).split(" ")
+    names: list[str] = []
+    if len(words) > 1:
+        pair = " ".join(words[:2])
+        if len(words) == 2 and pair in acl_model.ROUTED_SUBCOMMANDS:
+            names.append(acl_model.ROUTED_SUBCOMMANDS[pair])
+        names.append(pair)
+    names.append(words[0])
+    return names
+
+
+def _handler_source(registrations: Registrations, src_root: Path, command: str) -> dict | None:
+    for name in handler_names(command):
+        if name not in registrations:
+            continue
+        path, text, reg = registrations[name]
+        for function in reg.functions:
+            span = dfly_registry.find_definition(text, function)
+            if not span:
                 continue
-            if c == in_str:
-                in_str = None
-        elif c == '"':
-            in_str = c
-        elif c == open_c:
-            depth += 1
-        elif c == close_c:
-            depth -= 1
-            if depth == 0:
-                return i
-        i += 1
-    return -1
+            body = text[span[0]:span[1]]
+            if len(body) > HANDLER_BODY_MAX_CHARS:
+                body = body[:HANDLER_BODY_MAX_CHARS] + "\n// ... (truncated)\n}"
+            return {
+                "file": str(path.relative_to(src_root)),
+                "registration_line": text[:reg.start].count("\n") + 1,
+                "handler_function": function,
+                "handler_body": body,
+            }
+        # Registered, but its handler call was not read, or the handler is not
+        # defined next to its registration. Do not fall back to the container:
+        # its code is another command's.
+        return None
+    return None
 
 
 def find_command_handler_source(src_root: Path, command: str) -> dict | None:
-    """Locate the C++ handler for `command`. Returns
+    """Locate the C++ handler of `command` in the Dragonfly checkout. Returns
     {file, registration_line, handler_function, handler_body} or None."""
-    bare = command.split()[0].upper()
-    grep_pat = rf'CI{{[^}}]*"{re.escape(bare)}"'
-    p = run(["grep", "-rln", "-E", grep_pat, str(src_root / "src"),
-             "--include=*.cc", "--include=*.h"], check=False)
-    files = [Path(line) for line in p.stdout.splitlines() if line]
-    for f in files:
-        try:
-            text = f.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        # find registration: CI{ "BARE", ... }.HFUNC(<func>) — broadly
-        reg_re = re.compile(
-            rf'CI{{[^}}]*"{re.escape(bare)}"[^}}]*}}\s*\.\s*'
-            r'(?:HFUNC|MFUNC|HFUNC2|SetHandler)\s*\(\s*(?P<fn>[A-Za-z_]\w*)',
-            re.DOTALL,
-        )
-        rm = reg_re.search(text)
-        if not rm:
-            continue
-        fn_name = rm.group("fn")
-        candidates = [f"Cmd{fn_name}", fn_name]
-        for cand in candidates:
-            body_re = re.compile(
-                r"(?:^|\n)\s*(?:[A-Za-z_][\w<>:&*]*\s+)+"
-                r"(?:[A-Za-z_]\w*::)?" + re.escape(cand)
-                + r"\s*\([^{};]*?\)\s*(?:const|noexcept)?\s*\{",
-                re.DOTALL,
-            )
-            bm = body_re.search(text)
-            if not bm:
-                continue
-            open_brace = bm.end() - 1
-            close_brace = _find_balanced(text, open_brace)
-            if close_brace > open_brace:
-                body = text[bm.start():close_brace + 1]
-                if len(body) > 8000:
-                    body = body[:8000] + "\n// ... (truncated)\n}"
-                return {
-                    "file": str(f.relative_to(src_root)),
-                    "registration_line": text[:rm.start()].count("\n") + 1,
-                    "handler_function": cand,
-                    "handler_body": body,
-                }
-    return None
+    return _handler_source(command_registrations(src_root), src_root, command)
+
+
+def commands_without_handler_source(src_root: Path, commands: Iterable[str]) -> list[str]:
+    """The `commands` find_command_handler_source() finds no handler for."""
+    registrations = command_registrations(src_root)
+    return sorted(c for c in commands if _handler_source(registrations, src_root, c) is None)
 
 
 # --- MDX safety net (forbid raw <placeholder> JSX-confusable angle brackets) -
@@ -684,14 +733,21 @@ def fix_mdx_jsx_unsafe(text: str) -> str:
 
 # --- Docker example verification --------------------------------------------
 
-SHELL_BLOCK_RE = re.compile(
-    # The closing fence must not consume the newline after it: rebuilt blocks
-    # end at the fence, so the blank line that follows would be lost.
-    r"^```shell[ \t]*\n(?P<body>.*?)^```[ \t]*$",
-    re.DOTALL | re.MULTILINE,
-)
 PROMPT = "dragonfly> "
 CLI_PREFIX = "$ redis-cli "
+# A line that a shell runs. Other than a `$ redis-cli COMMAND` line it means
+# that the block starts a server or a client of its own.
+SHELL_LINE_RE = re.compile(r"^(?:\$>? |redis-cli\b)")
+
+
+def example_blocks(text: str) -> list[dfly_examples.FencedBlock]:
+    """The fenced blocks the example harness looks at, in page order: every
+    ```shell block and any other fenced block with a `dragonfly> ` line
+    (```bash, no info string, a block inside a list item). "Block N" in notes
+    and results is the N-th of them."""
+    return [block for block in dfly_examples.fenced_blocks(text)
+            if (block.info == "shell" and not block.indent)
+            or any(line.startswith(PROMPT) for line in block.body)]
 
 # A whole block runs in one redis-cli session, so all replies arrive on one
 # stream. After each command the harness sends this unknown command; Dragonfly
@@ -730,7 +786,6 @@ DOCKER_RUN_TIMEOUT_S = 120
 DOCKER_RM_TIMEOUT_S = 60
 
 
-FENCED_BLOCK_RE = re.compile(r"^```[^\n]*\n(?P<body>.*?)^```[ \t]*$", re.DOTALL | re.MULTILINE)
 EXAMPLE_PROMPTS = ("dragonfly> ", "dragonfly$> ", CLI_PREFIX)
 
 
@@ -738,8 +793,8 @@ def example_commands(text: str) -> Counter:
     """Every `dragonfly>` / `dragonfly$>` command line and `$ redis-cli`
     invocation in any fenced block."""
     out: Counter = Counter()
-    for m in FENCED_BLOCK_RE.finditer(text):
-        for line in m.group("body").splitlines():
+    for block in dfly_examples.fenced_blocks(text):
+        for line in block.body:
             line = line.strip()
             if line.startswith(EXAMPLE_PROMPTS):
                 out[line] += 1
@@ -749,8 +804,13 @@ def example_commands(text: str) -> Counter:
 def prose_lines(text: str) -> list[str]:
     """Non-blank lines outside the front matter and fenced blocks."""
     body = FRONTMATTER_RE.sub("", text, count=1)
-    body = FENCED_BLOCK_RE.sub("", body)
-    return [line.strip() for line in body.splitlines() if line.strip()]
+    parts: list[str] = []
+    last = 0
+    for block in dfly_examples.fenced_blocks(body):
+        parts.append(body[last:block.start])
+        last = block.end
+    parts.append(body[last:])
+    return [line.strip() for line in "".join(parts).splitlines() if line.strip()]
 
 
 def removed_prose(input_md: str, output_md: str) -> list[str]:
@@ -767,20 +827,12 @@ def removed_prose(input_md: str, output_md: str) -> list[str]:
 
 
 def extract_redis_invocations(text: str) -> list[str]:
-    """Return every `dragonfly>` line found inside ```shell blocks."""
+    """Every `dragonfly>` and `$ redis-cli` line of the page's example blocks."""
     invocations: list[str] = []
-    for m in SHELL_BLOCK_RE.finditer(text):
-        for line in m.group("body").splitlines():
-            line = line.rstrip()
-            if line.startswith(PROMPT):
-                invocations.append(line[len(PROMPT):].strip())
-            elif line.startswith(CLI_PREFIX):
-                invocations.append(line[len(CLI_PREFIX):].strip())
+    for block in example_blocks(text):
+        lines = list(block.body)
+        invocations += block_commands(lines) + block_cli_lines(lines)
     return invocations
-
-
-def block_lines(match: re.Match) -> list[str]:
-    return match.group("body").rstrip("\n").split("\n")
 
 
 def block_commands(lines: list[str]) -> list[str]:
@@ -791,6 +843,14 @@ def block_commands(lines: list[str]) -> list[str]:
 def block_cli_lines(lines: list[str]) -> list[str]:
     """The `$ redis-cli` lines of a block, without the prefix."""
     return [line[len(CLI_PREFIX):].strip() for line in lines if line.startswith(CLI_PREFIX)]
+
+
+def block_own_session_lines(lines: list[str]) -> list[str]:
+    """The lines of a block that start a server or a client of its own
+    (`$> dragonfly --cluster_mode=emulated`, `redis-cli -p 6380`): its
+    `dragonfly>` lines are not a session against the harness's server."""
+    return [line for line in lines
+            if SHELL_LINE_RE.match(line) and not line.startswith(CLI_PREFIX)]
 
 
 class DockerTimeout(RuntimeError):
@@ -829,19 +889,47 @@ class DockerSession:
             self.container, "timeout", "-k", str(KILL_AFTER_S), str(BLOCK_TIMEOUT_S),
             "redis-cli", "--no-raw"])
 
-    def _run(self, cmd: list[str], stdin: str | None = None) -> SessionRun:
+    def _run(self, cmd: list[str], stdin: str | None = None, line_delay: float = 0.0,
+             pauses: dict[int, float] | None = None) -> SessionRun:
         limit = BLOCK_TIMEOUT_S + KILL_AFTER_S + HOST_GRACE_S
-        try:
-            p = subprocess.run(cmd, input=None if stdin is None else stdin.encode("utf-8"),
-                               capture_output=True, timeout=limit)
-        except subprocess.TimeoutExpired:
-            raise DockerTimeout(
-                f"`docker exec {self.container} ... redis-cli` did not finish in {limit} s "
-                f"although redis-cli runs under `timeout {BLOCK_TIMEOUT_S}` in the container"
-            ) from None
+        timed_out = DockerTimeout(
+            f"`docker exec {self.container} ... redis-cli` did not finish in {limit} s "
+            f"although redis-cli runs under `timeout {BLOCK_TIMEOUT_S}` in the container")
+        if stdin is None or not (line_delay or pauses):
+            try:
+                p = subprocess.run(cmd, input=None if stdin is None else stdin.encode("utf-8"),
+                                   capture_output=True, timeout=limit)
+            except subprocess.TimeoutExpired:
+                raise timed_out from None
+            stdout, stderr, returncode = p.stdout, p.stderr, p.returncode
+        else:
+            # A session script is far smaller than a pipe buffer, so writing
+            # it never blocks, whatever redis-cli has printed so far.
+            process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE)
+            deadline = time.monotonic() + limit
+            try:
+                for number, line in enumerate(stdin.splitlines(keepends=True)):
+                    if pauses and number in pauses:
+                        time.sleep(pauses[number])
+                    process.stdin.write(line.encode("utf-8"))
+                    process.stdin.flush()
+                    time.sleep(line_delay)
+                    if time.monotonic() > deadline:
+                        break
+            except OSError:
+                pass  # redis-cli has exited (QUIT, timeout): its output says why
+            try:
+                stdout, stderr = process.communicate(
+                    timeout=max(1.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                raise timed_out from None
+            returncode = process.returncode
         # timeout(1) exits 124 after SIGTERM and 137 after the SIGKILL that -k sends.
-        return SessionRun(_decode(p.stdout), _decode(p.stderr), p.returncode,
-                          p.returncode in (124, 137))
+        return SessionRun(_decode(stdout), _decode(stderr), returncode,
+                          returncode in (124, 137))
 
     def exec(self, argv: list[str]) -> tuple[str, str, int | None]:
         """One redis-cli call with `argv` (used for `$ redis-cli` lines).
@@ -852,26 +940,37 @@ class DockerSession:
             stderr = "\n".join(filter(None, [stderr, f"timed out after {BLOCK_TIMEOUT_S} s"]))
         return run.stdout.rstrip(), stderr, None if run.timed_out else run.returncode
 
-    def run_session(self, script: str) -> SessionRun:
+    def run_session(self, script: str, line_delay: float = 0.0,
+                    pauses: dict[int, float] | None = None) -> SessionRun:
         """Feed `script` to one interactive redis-cli on stdin. redis-cli parses
-        each line itself (quotes, \\x escapes), as for a reader typing it."""
-        return self._run(self._redis_cli(stdin=True), stdin=script)
+        each line itself (quotes, \\x escapes), as for a reader typing it.
+        With `line_delay` the lines are fed that many seconds apart; `pauses`
+        maps the number of a script line to the seconds to wait before it."""
+        return self._run(self._redis_cli(stdin=True), stdin=script, line_delay=line_delay,
+                         pauses=pauses)
 
 
 def remove_container(container: str) -> None:
+    """Remove the container and, with `-v`, the anonymous volume the image
+    declares for /data. Without it every container leaves a volume behind;
+    examples_check.py boots about two thousand containers in a run, and Docker
+    stops starting containers once tens of thousands of volumes exist."""
     try:
-        subprocess.run(["docker", "rm", "-f", container], capture_output=True,
+        subprocess.run(["docker", "rm", "-f", "-v", container], capture_output=True,
                        timeout=DOCKER_RM_TIMEOUT_S)
     except subprocess.TimeoutExpired:
-        print(f"  WARNING: `docker rm -f {container}` did not finish in "
+        print(f"  WARNING: `docker rm -f -v {container}` did not finish in "
               f"{DOCKER_RM_TIMEOUT_S} s; remove the container by hand", file=sys.stderr)
 
 
-def boot_docker(tag: str, emulated_cluster: bool = False) -> DockerSession:
-    """Boot the local image; update_phase has already pulled and verified it."""
+def boot_docker(tag: str, emulated_cluster: bool = False, name: str | None = None,
+                flags: Iterable[str] = ()) -> DockerSession:
+    """Boot the local image; the caller has already pulled and verified it.
+    `name` is the container name (examples_check.py runs several at once) and
+    `flags` are more Dragonfly flags."""
     image_ref = f"{DRAGONFLY_IMAGE}:{tag}"
-    container = f"dfly-docs-sync-{tag.replace('.', '-')}-{os.getpid()}"
-    args = ["docker", "run", "-d", "--pull=never", "--name", container, image_ref]
+    container = name or f"dfly-docs-sync-{tag.replace('.', '-')}-{os.getpid()}"
+    args = ["docker", "run", "-d", "--pull=never", "--name", container, image_ref, *flags]
     if emulated_cluster:
         args.append("--cluster_mode=emulated")
     try:
@@ -917,7 +1016,8 @@ def tokenize_invocation(cmd: str) -> list[str]:
     malformed example degrades to the old behaviour instead of raising.
 
     Used for `$ redis-cli` lines and to read command names. `dragonfly>`
-    lines are sent to redis-cli verbatim instead (run_example_block).
+    lines are sent to redis-cli as written instead, without a trailing
+    comment (plan_session).
     """
     try:
         return shlex.split(cmd)
@@ -1068,11 +1168,15 @@ class SessionSplit:
 
 def plan_session(commands: list[str], flush: bool = True) -> SessionPlan:
     """The redis-cli input for one block: FLUSHALL (if `flush`), then each
-    command line verbatim, each followed by a reply marker except inside MULTI."""
+    command line as written, each followed by a reply marker except inside
+    MULTI. A trailing ` # comment` of a line is not sent: redis-cli has no
+    comments, so the server would get its words as arguments and reply with
+    an error, or run another command than the page shows."""
     steps: list[SessionStep] = []
     marker = 0
     in_multi = False
     for command in (["FLUSHALL"] if flush else []) + list(commands):
+        command = dfly_examples.command_without_comment(command)
         name = command_name(command)
         if in_multi and name in MULTI_ENDERS:
             in_multi = False
@@ -1217,9 +1321,9 @@ def run_example_block(session: DockerSession, commands: list[str]) -> BlockRun:
 
 
 def observe_examples(session: DockerSession, text: str) -> tuple[list[dict], list[str]]:
-    """Run the page's current examples before the LLM call, block by block
-    with the rules of verify_and_substitute_examples, and return
-    (observations, notes). A block that does not complete is reported
+    """Run the page's current examples (example_blocks) before the LLM call,
+    block by block with the rules of verify_and_substitute_examples, and
+    return (observations, notes). A block that does not complete is reported
     (`not_run`, `failure`) and the next block still runs: the in-container
     timeout has already ended its redis-cli. `$ redis-cli` lines run as
     separate calls after the block's session. Raises DockerTimeout."""
@@ -1227,12 +1331,15 @@ def observe_examples(session: DockerSession, text: str) -> tuple[list[dict], lis
     commands_run = blocks_run = 0
     error_replies: list[str] = []
     incomplete: list[str] = []
-    for number, m in enumerate(SHELL_BLOCK_RE.finditer(text), 1):
-        lines = block_lines(m)
+    for number, block in enumerate(example_blocks(text), 1):
+        lines = list(block.body)
         commands = block_commands(lines)
         cli_lines = block_cli_lines(lines)
         invocations = commands + [CLI_PREFIX + inv for inv in cli_lines]
         skip = block_skip(commands + cli_lines)
+        if not skip and block_own_session_lines(lines):
+            skip = ("redis-cli", "the block starts a server or a client of its own "
+                                 f"(`{block_own_session_lines(lines)[0]}`), so it is not run")
         if skip:
             observations.extend({"block": number, "invocation": inv, "skipped": True,
                                  "skip_reason": skip[1]} for inv in invocations)
@@ -1288,6 +1395,55 @@ def normalize_for_compare(text: str) -> list[str]:
 # `**ACL categories (Dragonfly v2.0.2):**`. acl_sync.py owns them all.
 ACL_LINE_LOOSE_RE = re.compile(r"^[ \t]*[\-*]?[ \t]*\*\*ACL[ \t]+categor[^\n]*$",
                                re.MULTILINE | re.IGNORECASE)
+
+
+TIME_COMPLEXITY_RE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?\*\*Time complexity:?\*\*",
+                                re.IGNORECASE)
+# The next metadata line (`- **ACL categories:**`), which ends the statement.
+BOLD_LINE_RE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?\*\*")
+
+
+def time_complexity_statements(text: str) -> list[tuple[int, int]]:
+    """[start, end) line ranges of the page's `**Time complexity:**`
+    statements: the line and the lines that continue it, up to a blank line,
+    the next `**...**` line, a heading or a fence."""
+    lines = text.split("\n")
+    spans: list[tuple[int, int]] = []
+    i = 0
+    while i < len(lines):
+        if not TIME_COMPLEXITY_RE.match(lines[i]):
+            i += 1
+            continue
+        end = i + 1
+        while (end < len(lines) and lines[end].strip() and not BOLD_LINE_RE.match(lines[end])
+               and not lines[end].lstrip().startswith(("#", "```"))):
+            end += 1
+        spans.append((i, end))
+        i = end
+    return spans
+
+
+def restore_time_complexity(input_md: str, output_md: str) -> tuple[str, list[dict]]:
+    """`output_md` with every Time complexity statement as `input_md` has it,
+    and what the LLM wrote instead: [{"kept", "proposed"}]. Nothing in the
+    inputs of the update can verify a complexity, so the page's statement
+    stays and the proposal goes to a person. The statements pair in page
+    order; when their number differs nothing is restored and
+    validate_update_output() rejects the page."""
+    old_lines, new_lines = input_md.split("\n"), output_md.split("\n")
+    old = time_complexity_statements(input_md)
+    new = time_complexity_statements(output_md)
+    if len(old) != len(new):
+        return output_md, []
+    proposals: list[dict] = []
+    for (a, b), (c, d) in reversed(list(zip(old, new))):
+        if old_lines[a:b] == new_lines[c:d]:
+            continue
+        if [line.rstrip() for line in old_lines[a:b]] != [line.rstrip() for line in new_lines[c:d]]:
+            proposals.insert(0, {"kept": "\n".join(old_lines[a:b]),
+                                 "proposed": "\n".join(new_lines[c:d])})
+        new_lines[c:d] = old_lines[a:b]
+    return "\n".join(new_lines), proposals
 
 
 def validate_update_output(input_md: str, output_md: str) -> list[str]:
@@ -1356,9 +1512,10 @@ def validate_update_output(input_md: str, output_md: str) -> list[str]:
     # A standalone container cannot validate these examples, and a redis-cli
     # session never ends on a push-mode command. Require the LLM to preserve
     # every such existing shell block byte-for-byte.
-    for match in SHELL_BLOCK_RE.finditer(input_md):
-        block = match.group(0)
-        skip = block_skip(extract_redis_invocations(block))
+    for example_block in example_blocks(input_md):
+        block = input_md[example_block.start:example_block.end]
+        lines = list(example_block.body)
+        skip = block_skip(block_commands(lines) + block_cli_lines(lines))
         if skip and block not in output_md:
             if skip[0] == "topology":
                 errors.append(
@@ -1370,6 +1527,16 @@ def validate_update_output(input_md: str, output_md: str) -> list[str]:
                     "push-mode shell block (SUBSCRIBE, PSUBSCRIBE, SSUBSCRIBE or "
                     "MONITOR) was modified; it cannot be run in a redis-cli session"
                 )
+
+    # Time complexity: rule #2. A changed statement is restored before this
+    # check (restore_time_complexity); one more or one less cannot be.
+    in_complexity = len(time_complexity_statements(input_md))
+    out_complexity = len(time_complexity_statements(output_md))
+    if in_complexity != out_complexity:
+        errors.append(
+            f"a `**Time complexity:**` statement was "
+            f"{'added' if out_complexity > in_complexity else 'removed'} (rule #2): the "
+            f"input page has {in_complexity}, the output has {out_complexity}")
 
     # ACL lines: rule #4 says do not modify, remove or add one. Every ACL-like
     # input line must appear verbatim in the output, and the output may not
@@ -1390,36 +1557,80 @@ def validate_update_output(input_md: str, output_md: str) -> list[str]:
     return errors
 
 
-def classify_blocks(text: str,
-                    baseline_text: str | None = None) -> list[tuple[int, re.Match, str]]:
-    """(number, match, kind) for each ```shell block of `text`, numbered from 1.
+def pair_blocks(baseline: list[dfly_examples.FencedBlock], baseline_text: str,
+                blocks: list[dfly_examples.FencedBlock], text: str) -> dict[int, int]:
+    """{index in `blocks`: index in `baseline`} for the blocks of the new text
+    that the baseline has too. Identical blocks pair first, in page order
+    (a block that only moved is not a changed block). Between them a changed
+    block pairs with the baseline block it shares the most `dragonfly>` lines
+    with; a block that shares none is new."""
+    old = [baseline_text[block.start:block.end] for block in baseline]
+    new = [text[block.start:block.end] for block in blocks]
+    old_commands = [Counter(block_commands(list(block.body))) for block in baseline]
+    new_commands = [Counter(block_commands(list(block.body))) for block in blocks]
+    pairs: dict[int, int] = {}
+
+    def pair_changed(i1: int, i2: int, j1: int, j2: int) -> None:
+        memo: dict[tuple[int, int], tuple[int, tuple]] = {}
+
+        def best(i: int, j: int) -> tuple[int, tuple]:
+            if i == i2 or j == j2:
+                return 0, ()
+            if (i, j) not in memo:
+                options = []
+                shared = sum((old_commands[i] & new_commands[j]).values())
+                if shared:
+                    score, rest = best(i + 1, j + 1)
+                    options.append((score + shared, ((j, i),) + rest))
+                options += [best(i + 1, j), best(i, j + 1)]
+                memo[(i, j)] = max(options, key=lambda option: option[0])
+            return memo[(i, j)]
+        pairs.update(best(i1, j1)[1])
+
+    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            pairs.update({j1 + k: i1 + k for k in range(i2 - i1)})
+        elif tag == "replace":
+            pair_changed(i1, i2, j1, j2)
+    return pairs
+
+
+def classify_blocks(text: str, baseline_text: str | None = None,
+                    ) -> list[tuple[int, dfly_examples.FencedBlock, str]]:
+    """(number, block, kind) for each example block of `text` (example_blocks),
+    numbered from 1.
 
     kind is "topology" or "push-mode" (kept as written: a standalone container
     cannot verify the block, or redis-cli never returns from it), "unchanged"
-    (identical to the block at the same position in `baseline_text`),
-    "redis-cli" (has `$ redis-cli` lines, which the verifier does not run:
-    kept as written), "no-commands" (no `dragonfly>` line) or "changed"."""
-    baseline_blocks = (
-        [match.group(0) for match in SHELL_BLOCK_RE.finditer(baseline_text)]
-        if baseline_text is not None else []
-    )
-    blocks: list[tuple[int, re.Match, str]] = []
-    for index, m in enumerate(SHELL_BLOCK_RE.finditer(text)):
-        lines = block_lines(m)
+    (`baseline_text` has the same block, see pair_blocks), "redis-cli" (has
+    `$ redis-cli` lines, which the verifier does not run, or starts a server
+    or client of its own: kept as written), "no-commands" (no `dragonfly>`
+    line) or "changed"."""
+    blocks = example_blocks(text)
+    same: set[int] = set()
+    if baseline_text is not None:
+        baseline = example_blocks(baseline_text)
+        same = {j for j, i in pair_blocks(baseline, baseline_text, blocks, text).items()
+                if text[blocks[j].start:blocks[j].end]
+                == baseline_text[baseline[i].start:baseline[i].end]}
+    classified: list[tuple[int, dfly_examples.FencedBlock, str]] = []
+    for index, block in enumerate(blocks):
+        lines = list(block.body)
         commands = block_commands(lines)
         skip = block_skip(commands + block_cli_lines(lines))
         if skip:
             kind = skip[0]
-        elif index < len(baseline_blocks) and m.group(0) == baseline_blocks[index]:
+        elif index in same:
             kind = "unchanged"
-        elif block_cli_lines(lines):
+        elif block_cli_lines(lines) or block_own_session_lines(lines):
             kind = "redis-cli"
         elif not commands:
             kind = "no-commands"
         else:
             kind = "changed"
-        blocks.append((index + 1, m, kind))
-    return blocks
+        classified.append((index + 1, block, kind))
+    return classified
 
 
 def unverified_new_blocks(text: str, baseline_text: str) -> list[dict]:
@@ -1427,10 +1638,11 @@ def unverified_new_blocks(text: str, baseline_text: str) -> list[dict]:
     `baseline_text` does not have: they are never run, so their output is as
     the LLM wrote it."""
     out: list[dict] = []
-    for number, m, kind in classify_blocks(text, baseline_text):
-        if kind in ("topology", "push-mode", "redis-cli") and m.group(0) not in baseline_text:
-            first = next((line for line in block_lines(m)
-                          if line.startswith((PROMPT, CLI_PREFIX))), "")
+    for number, block, kind in classify_blocks(text, baseline_text):
+        if (kind in ("topology", "push-mode", "redis-cli")
+                and text[block.start:block.end] not in baseline_text):
+            first = next((line for line in block.body if line.startswith((PROMPT, CLI_PREFIX))),
+                         "")
             command = first[len(PROMPT):] if first.startswith(PROMPT) else first
             out.append({"block": number, "kind": kind, "command": command.strip()})
     return out
@@ -1450,12 +1662,141 @@ def kept_separator_lines(predicted: list[str], actual: list[str]) -> list[str]:
     return predicted[start:]
 
 
+def observed_replies(observations: list[dict] | None) -> dict[int, list[str]]:
+    """{block number: the reply to each `dragonfly>` command} from
+    observe_examples(), for the blocks that ran to completion."""
+    replies: dict[int, list[str] | None] = {}
+    for record in observations or []:
+        if record["invocation"].startswith(CLI_PREFIX):
+            continue
+        number = record["block"]
+        if "output" not in record:  # the block was skipped or did not complete
+            replies[number] = None
+        elif replies.get(number, []) is not None:
+            replies.setdefault(number, []).append(record["output"])
+    return {number: block for number, block in replies.items() if block is not None}
+
+
+@dataclass
+class OutputChoice:
+    """What the page shows under one command of a changed block."""
+    command: str
+    written: list[str]      # the lines under the command in the updated page
+    reply: list[str]        # the server's reply in the verification run
+    source: str             # "page": `written` is kept; "server": `reply` is written
+    why: str
+    difference: str         # dfly_examples.compare() class of `written` against `reply`
+    existing: bool          # the command is in the block of the input page
+    edited: bool = False    # ... and the update changed the output under it
+
+
+def choose_block_outputs(examples: list[dfly_examples.Example], replies: list[str],
+                         base_examples: list[dfly_examples.Example] | None,
+                         base_replies: list[str] | None,
+                         earlier_same: bool) -> list[OutputChoice]:
+    """For each command of a changed block: keep the output the page shows, or
+    write the server's reply.
+
+    `replies` are the server's replies in the verification run. `base_examples`
+    is the same block in the input page (None for a new block) and
+    `base_replies` what the server replied to it before the update, on another
+    server (None when that run did not complete). `earlier_same` says that the
+    example blocks before this one did not change.
+
+    A new command gets the server's reply. An existing command keeps its
+    output when the output says what the server replies (dfly_examples.compare:
+    equal, or another order of a set, quotes, comments, sample values of a
+    reply that changes from run to run). Otherwise:
+
+    * an output the update changed is replaced by the reply;
+    * an output the update did not touch is replaced only when the update is
+      what makes it differ: it said what the server replied before the
+      update, the commands before it changed, and it no longer does;
+    * an output the update did not touch is kept when the update is not what
+      makes it differ: the reply is the same as before the update, nothing
+      that runs before the command changed, or the output differed from the
+      reply before the update as well (a sample id of another run, an example
+      that needs a pause, data of an earlier block, another client).
+      examples_check.py reports those. Their commands may hold values of the
+      run they were written from (an id that a later XDEL names), so replies
+      of this run in their place would not fit the block.
+
+    The reply before the update serves as a second run of the same commands,
+    which shows the replies that change from run to run, only where nothing
+    that runs before the command changed. A random pick and the replies after
+    it in the block are samples in any case. A kept sample can stand next to a
+    reply of this run (a new command): the caller reports such blocks."""
+    commands = [example.command for example in examples]
+    base_commands = [example.command for example in base_examples or []]
+    base_of: dict[int, int] = {}
+    matcher = difflib.SequenceMatcher(None, base_commands, commands, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            base_of.update({j1 + k: i1 + k for k in range(i2 - i1)})
+
+    def reply_lines(reply: str) -> list[str]:
+        return reply.split("\n") if reply else []
+
+    choices: list[OutputChoice] = []
+    picks = [dfly_examples.random_reply(command) for command in commands]
+    base_picks = [dfly_examples.random_reply(command) for command in base_commands]
+    for j, example in enumerate(examples):
+        written = list(example.output)
+        actual = reply_lines(replies[j])
+        i = base_of.get(j)
+        if i is None:
+            choices.append(OutputChoice(example.command, written, actual, "server",
+                                        "new command",
+                                        dfly_examples.compare(written, actual, example.command),
+                                        existing=False))
+            continue
+        edited = (dfly_examples.clean(written)
+                  != dfly_examples.clean(base_examples[i].output))
+        same_prefix = i == j and commands[:j + 1] == base_commands[:j + 1]
+        before = base_replies[i] if base_replies is not None else None
+        second = before if same_prefix and earlier_same else None
+        # A random pick (SPOP, SRANDMEMBER) and what follows it in the block:
+        # two runs may agree by chance, so the page's sample is no error.
+        random = any(picks[:j + 1])
+        difference = dfly_examples.compare(
+            written, actual, example.command,
+            None if second is None else reply_lines(second), random)
+        source, why = "server", ""
+        if edited and difference == "bare":
+            why = "the update removed the output the page showed"
+        elif dfly_examples.is_cosmetic(difference):
+            source, why = "page", {
+                "same": "equal to the reply",
+                "volatile": "sample values of a reply that changes from run to run",
+            }.get(difference, f"says what the server replies ({difference})")
+        elif edited:
+            why = "the changed output does not say what the server replies"
+        elif before is not None and before == replies[j]:
+            source, why = "page", ("differs from the reply as it did before the update: the "
+                                   "reply did not change")
+        elif same_prefix and earlier_same:
+            source, why = "page", ("differs from the reply as it did before the update: nothing "
+                                   "that runs before the command changed")
+        elif before is not None and not dfly_examples.is_cosmetic(dfly_examples.compare(
+                written, reply_lines(before), example.command, None, any(base_picks[:i + 1]))):
+            source, why = "page", ("differed from the reply before the update as well: the "
+                                   "update is not what makes it differ")
+        else:
+            why = ("it said what the server replied before the update and no longer does: "
+                   "the commands before it changed" if before is not None else
+                   "the commands before it changed and the output does not match the reply")
+        choices.append(OutputChoice(example.command, written, actual, source, why, difference,
+                                    existing=True, edited=edited))
+    return choices
+
+
 def verify_and_substitute_examples(
     text: str, session: DockerSession, baseline_text: str | None = None,
+    observations: list[dict] | None = None, decisions: list[dict] | None = None,
 ) -> tuple[str, list[dict], list[str]]:
-    """Run every changed or new ```shell``` block in Docker and replace the
-    lines after each `dragonfly>` line with the server's reply. Returns
-    (new_text, errors, notes).
+    """Run every changed or new example block (example_blocks) in Docker and
+    make its outputs say what the server replies. Returns (new_text, errors,
+    notes).
 
     Each block runs in ONE redis-cli session that starts with `FLUSHALL`:
     keys never leak from one block into the next, and connection state
@@ -1466,21 +1807,31 @@ def verify_and_substitute_examples(
     changed one are replayed in page order for it, and their text is kept.
     Give a session whose server has not run this page's examples yet.
 
-    Blocks unchanged from `baseline_text` (compared by position) are
-    preserved to avoid churn from dynamic values and nondeterministic reply
-    ordering. Blocks containing topology-dependent commands are also
-    preserved verbatim: a single container cannot authoritatively verify
-    replication, failover, or native-cluster output. So are blocks with
-    SUBSCRIBE, PSUBSCRIBE, SSUBSCRIBE or MONITOR, which never return.
+    Blocks that `baseline_text` has too (pair_blocks) are preserved to avoid
+    churn from dynamic values and nondeterministic reply ordering. Blocks
+    containing topology-dependent commands are also preserved verbatim: a
+    single container cannot authoritatively verify replication, failover, or
+    native-cluster output. So are blocks with SUBSCRIBE, PSUBSCRIBE,
+    SSUBSCRIBE or MONITOR, which never return.
 
-    In a rebuilt block each command's predicted output is replaced; blank
-    and `#` comment lines that end it (spacing and comments before the next
-    command) are kept.
+    In a changed block a new command gets the server's reply. An existing
+    command keeps the output the page shows, unless that output does not say
+    what the server replies and the update changed it, or it said what the
+    server replied before the update and the commands before it changed
+    (choose_block_outputs). `observations` are the records
+    observe_examples() made of `baseline_text` before the update; without
+    them fewer outputs can be kept. Without `baseline_text` every command is
+    new. Where a reply is written, the blank and `#` comment lines that end
+    the output it replaces (spacing and comments before the next command)
+    are kept. The fences and the indentation of a block stay as written.
 
-    `errors` lists every reply that is a server error (or redis-cli's parse
-    error) as {block, command, reply}, `block` being the 1-based number of the
-    ```shell block. Those replies are still written: a page may document an
-    error case. `notes` is a flat list of human-readable strings.
+    `errors` lists the server errors (or redis-cli's parse error) the page
+    shows as output, as {block, command, reply}, `block` being the 1-based
+    number of the example block. Those replies are still written: a page may
+    document an error case. `notes` is a flat list of human-readable strings.
+    `decisions`, when given, receives one record per command of a changed
+    block: {block, command, source, why, difference, existing, edited,
+    written, reply}.
 
     Raises ExampleRunError when a changed block does not complete or cannot
     be trusted (timeout, a reply marker that never came, FLUSHALL refused, a
@@ -1493,25 +1844,33 @@ def verify_and_substitute_examples(
     last_pos = 0
     invocation_count = 0
     block_count = 0
+    written_new = replaced = kept_different = 0
     kept = {"topology": 0, "push-mode": 0, "redis-cli": 0}
     new_kept: list[int] = []
     unchanged_block_count = 0
     replayed = 0
     replay_failures: list[str] = []
     blocks = classify_blocks(text, baseline_text)
-    last_changed = max((number for number, _m, kind in blocks if kind == "changed"),
+    last_changed = max((number for number, _block, kind in blocks if kind == "changed"),
                        default=0)
+    baseline = example_blocks(baseline_text) if baseline_text is not None else []
+    pairs = (pair_blocks(baseline, baseline_text, [block for _n, block, _k in blocks], text)
+             if baseline_text is not None else {})
+    before_update = observed_replies(observations)
+    block_texts = [text[block.start:block.end] for _n, block, _k in blocks]
+    baseline_texts = [baseline_text[block.start:block.end] for block in baseline]
 
-    for number, m, kind in blocks:
-        out_parts.append(text[last_pos:m.start()])
-        last_pos = m.end()
-        lines = block_lines(m)
+    for number, block, kind in blocks:
+        out_parts.append(text[last_pos:block.start])
+        last_pos = block.end
+        written_block = text[block.start:block.end]
+        lines = list(block.body)
         commands = block_commands(lines)
         if kind != "changed":
-            out_parts.append(m.group(0))
+            out_parts.append(written_block)
             if kind in kept:
                 kept[kind] += 1
-                if baseline_text is not None and m.group(0) not in baseline_text:
+                if baseline_text is not None and written_block not in baseline_text:
                     new_kept.append(number)
             elif kind == "unchanged":
                 unchanged_block_count += 1
@@ -1525,38 +1884,47 @@ def verify_and_substitute_examples(
         block_count += 1
         block_run = run_example_block(session, commands)
         if block_run.failure:
-            line_no = text.count("\n", 0, m.start()) + 1
-            raise ExampleRunError(f"shell block {number} (line {line_no}, first command "
+            line_no = text.count("\n", 0, block.start) + 1
+            raise ExampleRunError(f"example block {number} (line {line_no}, first command "
                                   f"`{commands[0]}`): {block_run.failure}")
-        rebuilt: list[str] = []
-        i = 0
-        k = 0
-        while i < len(lines):
-            line = lines[i]
-            if not line.startswith(PROMPT):
-                # Lines before the first dragonfly> get passed through
-                # (e.g. comments at the start of a block).
-                rebuilt.append(line)
-                i += 1
-                continue
-            output = block_run.outputs[k]
-            actual = output.split("\n") if output else []
-            rebuilt.append(line)
-            rebuilt.extend(actual)
-            reply = error_reply(output)
-            if reply:
-                errors.append({"block": number, "command": commands[k], "reply": reply})
-            k += 1
+        preamble, examples = dfly_examples.block_examples(lines)
+        base_index = pairs.get(number - 1)
+        base_examples = base_replies = None
+        if base_index is not None:
+            base_examples = dfly_examples.block_examples(baseline[base_index].body)[1]
+            base_replies = before_update.get(base_index + 1)
+            if base_replies is not None and len(base_replies) != len(base_examples):
+                base_replies = None
+        choices = choose_block_outputs(
+            examples, block_run.outputs, base_examples, base_replies,
+            earlier_same=(base_index is not None
+                          and block_texts[:number - 1] == baseline_texts[:base_index]))
+        rebuilt = list(preamble)
+        for example, choice in zip(examples, choices):
+            rebuilt.append(lines[example.index])
             invocation_count += 1
-            # Skip the LLM's predicted output — keep walking until next
-            # `dragonfly>` line or end of block — but keep the blank and
-            # comment lines that end it.
-            j = i + 1
-            while j < len(lines) and not lines[j].startswith(PROMPT):
-                j += 1
-            rebuilt.extend(kept_separator_lines(lines[i + 1:j], actual))
-            i = j
-        out_parts.append("```shell\n" + "\n".join(rebuilt) + "\n```")
+            if choice.source == "page":
+                rebuilt.extend(choice.written)
+                differs = not dfly_examples.is_cosmetic(choice.difference)
+                kept_different += differs
+                shows_reply = not differs and choice.difference != "bare"
+            else:
+                rebuilt.extend(choice.reply)
+                rebuilt.extend(kept_separator_lines(choice.written, choice.reply))
+                written_new += not choice.existing
+                replaced += choice.existing
+                shows_reply = True
+            reply = error_reply("\n".join(choice.reply))
+            if reply and shows_reply:
+                errors.append({"block": number, "command": choice.command, "reply": reply})
+            if decisions is not None:
+                decisions.append({
+                    "block": number, "command": choice.command, "source": choice.source,
+                    "why": choice.why, "difference": choice.difference,
+                    "existing": choice.existing, "edited": choice.edited,
+                    "written": dfly_examples.clean(choice.written),
+                    "reply": dfly_examples.clean(choice.reply)})
+        out_parts.append(block.render(rebuilt))
 
     out_parts.append(text[last_pos:])
     new_text = "".join(out_parts)
@@ -1567,6 +1935,14 @@ def verify_and_substitute_examples(
             f"{block_count} block(s), one redis-cli session per block (FLUSHALL first)"
             + (f"; {len(errors)} error repl(ies)" if errors else "")
         )
+        if baseline_text is not None:
+            notes.append(
+                f"wrote the server's reply under {written_new} new command(s) and in place "
+                f"of {replaced} existing output(s); kept the other "
+                f"{invocation_count - written_new - replaced} output(s) as written"
+                + (f", {kept_different} of them differ from the reply as they did before "
+                   "the update" if kept_different else "")
+            )
     if replayed:
         notes.append(
             f"replayed {replayed} unchanged block(s) before the changed ones, in page "
@@ -1578,19 +1954,19 @@ def verify_and_substitute_examples(
                      "kept): " + "; ".join(replay_failures))
     if kept["topology"]:
         notes.append(
-            f"preserved {kept['topology']} topology-dependent shell block(s) "
+            f"preserved {kept['topology']} topology-dependent example block(s) "
             "without standalone output substitution"
         )
     if kept["push-mode"]:
         notes.append(
-            f"preserved {kept['push-mode']} push-mode shell block(s) (SUBSCRIBE, "
+            f"preserved {kept['push-mode']} push-mode example block(s) (SUBSCRIBE, "
             "PSUBSCRIBE, SSUBSCRIBE or MONITOR never return in a redis-cli session); "
             "their output is as written"
         )
     if kept["redis-cli"]:
         notes.append(
-            f"preserved {kept['redis-cli']} new or changed shell block(s) with "
-            "`$ redis-cli` lines as written: the verifier does not run them"
+            f"preserved {kept['redis-cli']} new or changed example block(s) with "
+            "`$ redis-cli` or other shell lines as written: the verifier does not run them"
         )
     if new_kept:
         notes.append(
@@ -1601,7 +1977,7 @@ def verify_and_substitute_examples(
         )
     if unchanged_block_count:
         notes.append(
-            f"preserved {unchanged_block_count} unchanged shell block(s) "
+            f"preserved {unchanged_block_count} unchanged example block(s) "
             "without dynamic-output churn"
         )
     return new_text, errors, notes
@@ -1654,13 +2030,24 @@ page unusable:
    current page, the source code excerpts, the Docker-verified examples,
    the runtime facts, and the diff_context if provided). Never invent
    options, return shapes, behaviors, complexities, or anything else.
-2. For complexity, give the GENERAL CASE only. Do not list edge cases.
-   If you cannot derive a clear general-case complexity from the source,
-   state the complexity in plain words instead of inventing a Big-O.
-3. Every example shown as a `dragonfly>` interaction inside a ```shell```
-   block (existing or new) is normally verified in Docker by the caller AFTER
-   you produce the markdown. The caller replaces the lines following each
-   eligible `dragonfly>` line with the actual server output.
+2. **Do NOT modify, remove or add a `**Time complexity:**` statement** (the
+   line and the lines that continue it). The caller keeps the page's text.
+   If the source proves the stated complexity wrong, leave the statement as
+   it is and say so in `notes`, with the evidence: a person decides.
+3. Every example shown as a `dragonfly>` interaction inside a fenced code
+   block (existing or new) is normally run in Docker by the caller AFTER you
+   produce the markdown, and the caller makes the output under each eligible
+   `dragonfly>` line say what the server replied:
+     * under a NEW `dragonfly>` line it writes the server's reply, whatever
+       you wrote there;
+     * an existing output that you CHANGE stays as you wrote it when it says
+       what the server replies, and is replaced by the reply when it does not;
+     * an existing output that you do NOT touch is kept as it is. The caller
+       does not refresh it. So correct an existing output only where
+       docker_example_observations shows that it is wrong, and leave every
+       other output byte-identical: its comments, its sample ids, timestamps
+       and random picks, and the order in which it lists a set or a hash are
+       not errors.
 
    Commands whose output depends on replication, failover, native-cluster
    configuration, or another remote node are intentionally NOT executed in the
@@ -1675,7 +2062,7 @@ page unusable:
    Do not rewrite an existing example merely to match a different valid ordering
    or another run's dynamic values.
 
-   The caller runs each ```shell``` block in ONE redis-cli session that
+   The caller runs each such block in ONE redis-cli session that
    starts with `FLUSHALL`, so each block starts from a clean keyspace —
    prior examples never leak into the next one. Within a block the
    connection persists: keys, SELECT, AUTH, HELLO 3, MULTI/EXEC and CLIENT
@@ -1713,8 +2100,8 @@ page unusable:
        Extending an example with a few setup lines so the reader sees a
        meaningful result is encouraged.
      * For existing examples, you may keep them as-is or extend them
-       with setup lines to make them clearer. The caller re-verifies
-       every eligible invocation either way.
+       with setup lines to make them clearer. The caller runs every
+       eligible invocation either way.
      * Do not invent commands you cannot justify from the source or
        runtime facts.
 4. **Do NOT modify, remove or add a `**ACL categor(y|ies):**` line**,
@@ -1781,7 +2168,9 @@ If `diff_context` is present in your input it tells you which source
 commits motivated this update — focus the edit on what those commits
 changed. If `diff_context` is absent (e.g. this file came from a manual
 override), perform a full review against the current source state
-without assuming which areas need attention.
+without assuming which areas need attention. If `update_reason` is present
+it says what a person or a check found wrong on the page: look at that
+first, and change the page only where the other inputs confirm it.
 
 Output JSON only. The first character must be `{` and the last must be `}`.
 No preamble, no markdown fences around the JSON, no explanation.
@@ -1791,17 +2180,32 @@ Schema:
   { "markdown": "<full updated page content>",
     "notes":    ["<short bullet about a decision>", ...] }
 
-The caller verifies every eligible `dragonfly>` invocation in your `markdown`
-by running it in a Docker container and substituting the captured output.
-Topology-dependent and push-mode blocks are preserved instead. You do not
-have to predict eligible server output — but you DO have to put each example
-in the correct section (no appending blocks just to host examples).
+The caller runs every eligible `dragonfly>` invocation in your `markdown`
+in a Docker container. Topology-dependent and push-mode blocks are preserved
+instead. You do not have to predict the output of a new line: the caller
+writes the server's reply there. You DO have to put each example in the
+correct section (no appending blocks just to host examples).
 """
 
 UPDATE_SCHEMA = strict_object_schema({
     "markdown": {"type": "string"},
     "notes": {"type": "array", "items": {"type": "string"}},
 })
+
+
+def update_reasons(entry: dict) -> list[str]:
+    """Why a plan entry is in the plan, as far as its diff_context does not say
+    it: the reason given with --also-update, and the `reason` of an entry that
+    was written or changed by hand (its diff_context is absent or carries
+    another text)."""
+    context = entry.get("diff_context") or {}
+    reasons: list[str] = []
+    for reason in (entry.get("manual_reason"), entry.get("reason")):
+        reason = (reason or "").strip()
+        if (reason and reason != MANUAL_REASON and reason not in reasons
+                and reason != context.get("discovery_reason")):
+            reasons.append(reason)
+    return reasons
 
 
 def build_update_user_text(
@@ -1813,6 +2217,7 @@ def build_update_user_text(
     docker_examples: list[dict],
     sibling_style: tuple[str, str] | None = None,
     diff_context: dict | None = None,
+    reasons: list[str] | None = None,
 ) -> str:
     parts = [
         f"=== file_path ===\n{file_rel}",
@@ -1821,6 +2226,13 @@ def build_update_user_text(
         page_text,
         "",
     ]
+    if reasons:
+        parts += [
+            "=== update_reason (why a person or a check put this page in the plan; a lead "
+            "to verify against the other inputs, not a fact to copy) ===",
+            "\n".join(reasons),
+            "",
+        ]
     if diff_context is not None:
         parts += [
             "=== diff_context (commits between the two tags that motivated "
@@ -1868,7 +2280,7 @@ def build_update_user_text(
             "",
         ]
     parts += [
-        "=== docker_example_observations (one redis-cli session per ```shell block, "
+        "=== docker_example_observations (one redis-cli session per example block, "
         "FLUSHALL first; topology-dependent and push-mode blocks are skipped) ===",
         json.dumps(docker_examples, indent=2, ensure_ascii=False),
         "",
@@ -1876,6 +2288,26 @@ def build_update_user_text(
         "Produce the JSON {markdown, notes}. JSON only.",
     ]
     return "\n".join(parts)
+
+
+def retry_section(errors: list[str]) -> str:
+    """The part of the second update prompt that names what was wrong with the
+    first answer; empty for the first prompt."""
+    if not errors:
+        return ""
+    return "\n".join([
+        "",
+        "",
+        "=== previous_answer_rejected ===",
+        "Your previous answer for this page was rejected by the caller's checks and was "
+        "not written:",
+        *[f"- {error}" for error in errors],
+        "Produce the page again from the inputs above without these errors. Keep every "
+        "existing example command line exactly as it is. If an existing command is wrong "
+        "for this server (the observations show an error reply), still keep the line and "
+        "its output unchanged and describe the problem in `notes`: a person decides how "
+        "the example changes.",
+    ])
 
 
 def needs_emulated_cluster(handler_info: dict | None, command: str | None) -> bool:
@@ -1887,17 +2319,17 @@ def needs_emulated_cluster(handler_info: dict | None, command: str | None) -> bo
     return False
 
 
-def page_acl_categories(rel: str, command: str | None, facts: dict) -> list[str]:
-    """ACL categories the server checks for the command a command-reference
-    page documents, resolved the way acl_sync.py does (acl_model.resolve): the
-    command's own entry, an ACL-only subcommand entry such as `CLIENT|KILL`,
-    or the container's entry. Pages outside docs/command-reference/ get none:
-    an H1 such as "Cluster Mode" would resolve to CLUSTER's categories."""
+def page_command_resolution(rel: str, command: str | None, facts: dict) -> acl_model.Resolution:
+    """How the server resolves the command a command-reference page documents,
+    the way acl_sync.py does (acl_model.resolve): the command's own entry, an
+    ACL-only subcommand entry such as `CLIENT|KILL`, or the container's entry.
+    `categories` is None when the page documents no server command. Pages
+    outside docs/command-reference/ never do: an H1 such as "Cluster Mode" would
+    resolve to CLUSTER."""
     if not command or not rel.startswith("docs/command-reference/"):
-        return []
-    resolution = acl_model.resolve(command, acl_model.command_acl_view(facts),
-                                   acl_model.server_commands(facts))
-    return resolution.categories or []
+        return acl_model.Resolution(None, "none", None)
+    return acl_model.resolve(command, acl_model.command_acl_view(facts),
+                             acl_model.server_commands(facts))
 
 
 def save_debug_markdown(kind: str, rel: str, markdown: str) -> str:
@@ -1943,17 +2375,32 @@ def update_one_file(
         result["status"] = "missing"
         result["error"] = f"file not found: {rel}"
         return result
+
+    page_text = abs_path.read_text(encoding="utf-8")
+    h1 = extract_h1(page_text)
+    command = h1.upper() if h1 else None
+    resolution = page_command_resolution(rel, command, facts)
+    documents_command = resolution.categories is not None
+    handler_info = None
+    if command and (documents_command or not dry_run):
+        handler_info = find_command_handler_source(src, command)
+    if documents_command and handler_info is None:
+        # The LLM would rewrite the page of a server command without seeing the
+        # command's code. A dry run reports it too.
+        result["status"] = "failed"
+        result["error"] = (
+            f"handler source of {command} not found in {src}; the page was not sent to "
+            "OpenAI. Dragonfly registers or defines the command in a way "
+            "tools/docsync/dfly_registry.py does not read"
+        )
+        return result
     if dry_run:
         result["status"] = "skipped"
         result["notes"].append("dry-run: not sent to OpenAI, not written")
         return result
 
-    page_text = abs_path.read_text(encoding="utf-8")
-    h1 = extract_h1(page_text)
-    command = h1.upper() if h1 else None
     facts_entry = facts.get("data", {}).get("commands", {}).get(command)
-    acl_cats = page_acl_categories(rel, command, facts)
-    handler_info = (find_command_handler_source(src, command) if command else None)
+    acl_cats = resolution.categories or []
 
     invocations = extract_redis_invocations(page_text)
     docker_examples: list[dict] = []
@@ -2006,40 +2453,69 @@ def update_one_file(
                 f"using diff_context ({len(diff_context.get('commits_per_file', []))} "
                 f"related source file(s))"
             )
+        reasons = update_reasons(entry)
+        if reasons:
+            result["notes"].append("the plan's reason for this page was sent to the LLM")
         user_text = build_update_user_text(
             rel, page_text, handler_info, facts_entry, acl_cats,
-            docker_examples, sibling_style, diff_context,
+            docker_examples, sibling_style, diff_context, reasons,
         )
-        print(f"  -> {rel}: calling OpenAI ({UPDATE_MODEL})...")
-        parsed, usage = call_llm_streaming(
-            client, UPDATE_SYSTEM, user_text, UPDATE_MAX_TOKENS,
-            UPDATE_MODEL, "docs_update", UPDATE_SCHEMA,
-        )
-        print(f"     tokens: in={usage['input_tokens']} "
-              f"out={usage['output_tokens']} "
-              f"reasoning={usage['reasoning_tokens']}")
-        new_md = parsed.get("markdown", "")
-        notes = parsed.get("notes", []) or []
-        result["notes"].extend(notes)
-
-        if not new_md.strip():
-            result["status"] = "failed"
-            result["error"] = "LLM returned empty markdown"
-            return result
-
-        # Structural validation — catches catastrophic LLM failures like
-        # returning `...`, truncating mid-document, or losing required
-        # structure. Run BEFORE Docker verification because we don't want
-        # to spend Docker time on garbage output.
-        struct_errors = validate_update_output(page_text, new_md)
-        if struct_errors:
-            debug = save_debug_markdown("docs_sync_rejected", rel, new_md)
-            result["status"] = "failed"
-            result["error"] = (
-                f"structural validation failed: {struct_errors}; "
-                f"raw LLM markdown saved to {debug}"
+        rejected: list[str] = []
+        for attempt in (1, 2):
+            print(f"  -> {rel}: calling OpenAI ({UPDATE_MODEL})"
+                  + (", second attempt" if rejected else "") + "...")
+            parsed, usage = call_llm_streaming(
+                client, UPDATE_SYSTEM, user_text + retry_section(rejected),
+                UPDATE_MAX_TOKENS, UPDATE_MODEL, "docs_update", UPDATE_SCHEMA,
             )
-            return result
+            print(f"     tokens: in={usage['input_tokens']} "
+                  f"out={usage['output_tokens']} "
+                  f"reasoning={usage['reasoning_tokens']}")
+            new_md = parsed.get("markdown", "")
+            notes = parsed.get("notes", []) or []
+
+            if not new_md.strip():
+                result["notes"].extend(notes)
+                result["status"] = "failed"
+                result["error"] = "LLM returned empty markdown"
+                return result
+
+            # Nothing the LLM receives can verify a complexity: the page's
+            # statement stays, the proposal is reported.
+            new_md, complexity = restore_time_complexity(page_text, new_md)
+
+            # Structural validation — catches catastrophic LLM failures like
+            # returning `...`, truncating mid-document, or losing required
+            # structure. Run BEFORE Docker verification because we don't want
+            # to spend Docker time on garbage output.
+            struct_errors = validate_update_output(page_text, new_md)
+            if not struct_errors:
+                break
+            debug = save_debug_markdown(
+                "docs_sync_rejected" if attempt == 1 else "docs_sync_rejected_retry", rel,
+                parsed.get("markdown", ""))
+            if attempt == 2:
+                result["notes"].extend(notes)
+                result["status"] = "failed"
+                result["error"] = (
+                    f"structural validation failed: {struct_errors}; "
+                    f"raw LLM markdown saved to {debug}; the first answer was rejected "
+                    f"too: {rejected}"
+                )
+                return result
+            # One more attempt with the errors: an answer that breaks one rule
+            # (an example command that is wrong on the server was replaced) is
+            # otherwise the loss of every other correct change to the page.
+            rejected = struct_errors
+            result["notes"].append(
+                f"the first LLM answer failed structural validation ({struct_errors}); raw "
+                f"markdown saved to {debug}; asked again with these errors")
+        result["notes"].extend(notes)
+        if complexity:
+            result["time_complexity_proposals"] = complexity
+            result["notes"].append(
+                f"the LLM rewrote {len(complexity)} Time complexity statement(s); the page's "
+                "text was kept, the proposal is in time_complexity_proposals")
 
         # Verify changed and new eligible examples in the LLM's markdown by
         # running them in Docker and substituting the actual output. Unchanged,
@@ -2070,9 +2546,11 @@ def update_one_file(
                                    f"markdown saved to {debug}")
                 return result
         if session:
+            decisions: list[dict] = []
             try:
                 new_md, exec_errors, exec_notes = verify_and_substitute_examples(
                     new_md, session, baseline_text=page_text,
+                    observations=docker_examples, decisions=decisions,
                 )
             except (ExampleRunError, DockerTimeout) as e:
                 debug = save_debug_markdown("docs_sync_unverified", rel, new_md)
@@ -2082,6 +2560,26 @@ def update_one_file(
                 result["notes"].append(f"example block did not complete: {e}")
                 return result
             result["notes"].extend(exec_notes)
+            replaced = [{"block": d["block"], "command": d["command"], "was": d["written"],
+                         "now": d["reply"], "why": d["why"]}
+                        for d in decisions if d["source"] == "server" and d["existing"]]
+            if replaced:
+                result["rewritten_examples"] = replaced
+            differing = [{"block": d["block"], "command": d["command"], "page": d["written"],
+                          "reply": d["reply"], "difference": d["difference"], "why": d["why"]}
+                         for d in decisions if d["source"] == "page"
+                         and not dfly_examples.is_cosmetic(d["difference"])]
+            if differing:
+                result["example_differences"] = differing
+            # A sample of an earlier run (an id, a random pick) that stays next to
+            # a reply of this run: the two may not fit together.
+            from_this_run = {d["block"] for d in decisions if d["source"] == "server"}
+            samples = [{"block": d["block"], "command": d["command"], "page": d["written"],
+                        "reply": d["reply"]}
+                       for d in decisions if d["source"] == "page"
+                       and d["difference"] == "volatile" and d["block"] in from_this_run]
+            if samples:
+                result["sample_outputs"] = samples
             if exec_errors:
                 result["example_errors"] = exec_errors
                 result["notes"].append(
@@ -2178,6 +2676,15 @@ def update_phase(plan: dict, after_tag: str, skip_pull: bool, dry_run: bool,
         acl_model.command_acl_view(facts)  # pages read their ACL categories from it
     except acl_model.FactsError as e:
         raise RuntimeError(f"facts for {after_tag}: {e}") from None
+    commands = acl_model.server_commands(facts)
+    if commands:
+        missing = commands_without_handler_source(src, commands)
+        print(f"  handler source: found for {len(commands) - len(missing)} of "
+              f"{len(commands)} server commands")
+        if missing:
+            print(f"  WARNING: no handler source for {', '.join(missing)}; the pages that "
+                  "document them will fail. Dragonfly registers or defines them in a way "
+                  "tools/docsync/dfly_registry.py does not read", file=sys.stderr)
 
     results: list[dict] = []
     entries = []
@@ -2212,15 +2719,19 @@ def error_detail(e: Exception) -> str:
     return str(e)
 
 
-def parse_also_update(path: Path | None) -> list[str]:
+def parse_also_update(path: Path | None) -> list[tuple[str, str]]:
+    """(page, reason) per line of an --also-update file: the page path, then
+    optionally whitespace and why the page needs an update (the update LLM
+    reads it). Blank lines and `#` lines are skipped."""
     if not path:
         return []
-    out: list[str] = []
+    out: list[tuple[str, str]] = []
     for line in path.read_text(encoding="utf-8").splitlines():
         s = line.strip()
         if not s or s.startswith("#"):
             continue
-        out.append(s)
+        page, _, reason = s.partition("\t") if "\t" in s else s.partition(" ")
+        out.append((page.strip(), reason.strip()))
     return out
 
 
@@ -2229,8 +2740,9 @@ def main() -> int:
     ap.add_argument("--before", help="Older Dragonfly tag.")
     ap.add_argument("--after", help="Newer Dragonfly tag.")
     ap.add_argument("--also-update", type=Path,
-                    help="Text file with paths to force-include in the plan, "
-                         "one per line.")
+                    help="Text file with paths to force-include in the plan, one per "
+                         "line. Text after the path is the reason, which the update LLM "
+                         "reads (examples_check.py --also-update-out writes such a file).")
     ap.add_argument("--filter", default="",
                     help="Glob to limit which md files are processed "
                          "(docs/command-reference/strings/* or command-reference/strings/*).")
@@ -2310,6 +2822,49 @@ def main() -> int:
                 print(f"      - {line[:140]}")
             if len(r["removed_text"]) > 3:
                 print(f"      ... see removed_text in the results file")
+    proposals = [(r, e) for r in results for e in r.get("time_complexity_proposals", [])]
+    if proposals:
+        print(f"\nTime complexity statements the LLM rewrote ({len(proposals)}). The page's "
+              "text was kept; apply a proposal by hand if the source proves it:")
+        for r, e in proposals:
+            print(f"  {r['path']}")
+            print(f"      kept:     {' / '.join(e['kept'].splitlines())[:200]}")
+            print(f"      proposed: {' / '.join(e['proposed'].splitlines())[:200]}")
+
+    def shown(lines: list[str]) -> str:
+        return " / ".join(lines[:3])[:160] + (" / ..." if len(lines) > 3 else "") or "(no output)"
+
+    replaced = [(r, e) for r in results if r["status"] == "updated"
+                for e in r.get("rewritten_examples", [])]
+    if replaced:
+        print(f"\nOutputs of existing examples replaced by the server's reply ({len(replaced)}). "
+              "Check that each example still shows what it was written for:")
+        for r, e in replaced:
+            print(f"  {r['path']}: block {e['block']}: {e['command']}")
+            print(f"      was: {shown(e['was'])}")
+            print(f"      now: {shown(e['now'])}")
+            print(f"      why: {e['why']}")
+    differing = [(r, e) for r in results if r["status"] == "updated"
+                 for e in r.get("example_differences", [])]
+    if differing:
+        print(f"\nOutputs of changed blocks kept as written although the server replies "
+              f"otherwise ({len(differing)}). They differed before the update too; "
+              "examples_check.py lists every such example. Fix the ones that are wrong:")
+        for r, e in differing:
+            print(f"  {r['path']}: block {e['block']} [{e['difference']}]: {e['command']}")
+            print(f"      page:   {shown(e['page'])}")
+            print(f"      server: {shown(e['reply'])}")
+    samples = [(r, e) for r in results if r["status"] == "updated"
+               for e in r.get("sample_outputs", [])]
+    if samples:
+        print(f"\nSample values kept next to replies of this run ({len(samples)}): the reply "
+              "changes from run to run (an id, a random pick, a time) and the page's sample "
+              "stays, while another output of the block was written from this run. Check "
+              "that the block still fits together:")
+        for r, e in samples:
+            print(f"  {r['path']}: block {e['block']}: {e['command']}")
+            print(f"      page:     {shown(e['page'])}")
+            print(f"      this run: {shown(e['reply'])}")
     unverified = [(r, b) for r in results for b in r.get("unverified_blocks", [])]
     if unverified:
         print(f"\nNew example blocks that were not run ({len(unverified)}); their output "
