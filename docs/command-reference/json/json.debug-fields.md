@@ -10,17 +10,20 @@ import PageTitle from '@site/src/components/PageTitle';
 
 ## Syntax
 
-    JSON.DEBUG fields key path
+    JSON.DEBUG fields key [path]
 
 **Time complexity:** N/A
 
 **ACL categories:** @json, @fast, @read
 
 Report the number of fields in the JSON element.
+If `path` is not provided, the whole document is used.
 
 ## Return
 
 [Array reply](https://valkey.io/topics/protocol/#arrays): a list that represents the number of fields of JSON value at each path.
+
+[Integer reply](https://valkey.io/topics/protocol/#integers): the number of fields of the whole document when `path` is not provided.
 
 ## Examples
 
@@ -67,7 +70,7 @@ dragonfly> JSON.DEBUG fields arr_doc '$[*]'
 8) (integer) 2  # {"a":1,"b":2}
 9) (integer) 4  # [1,2,3,4]
 
-dragonfly> JSON.DEBUG fields arr_doc '$[7,8]'
+dragonfly> JSON.DEBUG fields arr_doc '$[7:9]'
 1) (integer) 2  # {"a":1,"b":2}
 2) (integer) 4  # [1,2,3,4]
 

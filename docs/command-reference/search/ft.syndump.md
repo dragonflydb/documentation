@@ -9,7 +9,7 @@ description: Dumps the synonyms from an index
     FT.SYNDUMP index
 
 **Time complexity:** O(1)
-**ACL categories:** @ft_search, @slow
+**ACL categories:** @ft_search
 
 ## Description
 
@@ -25,7 +25,8 @@ is index name. You must first create the index using the [`FT.CREATE`](./ft.crea
 
 ## Return
 
-`FT.SYNDUMP` returns an array of pairs, where the first element of each pair is the synonym group identifier, and the second element is an array of terms belonging to that group.
+`FT.SYNDUMP` returns a flat array in which each term is followed by an array of the synonym groups that contain it.
+With RESP3, it returns a map of terms to their groups.
 
 ## Examples
 
@@ -33,13 +34,17 @@ is index name. You must first create the index using the [`FT.CREATE`](./ft.crea
 <summary><b>Dump synonym groups</b></summary>
 
 ```bash
+dragonfly> FT.CREATE idx ON HASH PREFIX 1 doc: SCHEMA title TEXT
+OK
 dragonfly> FT.SYNUPDATE idx synonym hello hi shalom
 OK
 dragonfly> FT.SYNDUMP idx
-1) "synonym"
-2) 1) "hello"
-   2) "hi"
-   3) "shalom"
+1) "shalom"
+2) 1) "synonym"
+3) "hello"
+4) 1) "synonym"
+5) "hi"
+6) 1) "synonym"
 ```
 </details>
 

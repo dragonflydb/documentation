@@ -11,7 +11,7 @@ import PageTitle from '@site/src/components/PageTitle';
 ## Introduction
 
 In Dragonfly, as well as in Redis and Valkey, the `SETRANGE` command is used to overwrite part of a string starting at a specified offset with the given value.
-It extends or truncates the string as needed, ensuring that the string is updated accordingly.
+It extends the string as needed, ensuring that the string is updated accordingly.
 `SETRANGE` is especially valuable when you only need to update a subset of a string rather than replacing it entirely.
 
 ## Syntax
@@ -62,9 +62,9 @@ OK
 dragonfly> SETRANGE mykey 10 "Redis"
 (integer) 15
 
-# Updated string with padding: "Hello\x00\x00\x00\x00Redis"
+# Updated string with padding: "Hello\x00\x00\x00\x00\x00Redis"
 dragonfly> GET mykey
-"Hello\x00\x00\x00\x00Redis"
+"Hello\x00\x00\x00\x00\x00Redis"
 ```
 
 Note that the string is expanded with null bytes to accommodate the value `"Redis"` starting at offset 10, making the final string length 15.
@@ -94,7 +94,7 @@ In this case, the first three characters `"Dra"` are replaced by `"Fly"`, leavin
 ## Common Mistakes
 
 - Using an `offset` larger than the existing string length without accounting for the fact that null characters will be introduced automatically.
-- Assuming that `SETRANGE` modifies only the specified substring; it may affect string length, as `SETRANGE` pads or truncates the string to accommodate the new value.
+- Assuming that `SETRANGE` modifies only the specified substring; it may affect string length, as `SETRANGE` pads or extends the string to accommodate the new value.
 
 ## FAQs
 

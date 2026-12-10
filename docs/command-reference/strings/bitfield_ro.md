@@ -59,7 +59,7 @@ OK
 dragonfly> BITFIELD_RO mystring GET u8 0 GET u8 8 GET i16 16
 1) (integer) 255
 2) (integer) 254
-3) (integer) -3
+3) (integer) -768
 ```
 
 ### Working with Larger Fields

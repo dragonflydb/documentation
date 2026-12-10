@@ -235,7 +235,10 @@ and send it to all nodes. A master whose ID is not in the configuration owns no 
 
 ### Notes
 
-- Multi-shard cluster mode supports only database 0.
+- Cluster mode supports numbered databases: `SELECT`, `MOVE` and the `$<db>` selector of ACL users work with `--cluster_mode=yes`.
+  Before v2.2, only database 0 was available.
+- `SORT` accepts a `BY` or `GET` pattern only if the keys that the pattern forms are in the slot of the sorted key.
+  Give the pattern the same hash tag, as in `SORT {user}:list BY {user}:weight_*`.
 - You could look at
   [`cluster_mgr.py`](https://github.com/dragonflydb/dragonfly/blob/main/tools/cluster_mgr.py) as a
   reference for how to set up and configure a cluster. This script starts a cluster locally, but

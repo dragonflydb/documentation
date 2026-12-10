@@ -28,26 +28,24 @@ is key to modify.
 
 </details>
 
-## Optional arguments
-
 <details open>
 <summary><code>path</code></summary>
 
-is JSONPath to specify. Default is root `$`.
+is JSONPath to specify.
 
 </details>
 
 <details open>
 <summary><code>start</code></summary>
 
-is index of the first element to keep (previous elements are trimmed). Default is 0.
+is index of the first element to keep (previous elements are trimmed).
 
 </details>
 
 <details open>
 <summary><code>stop</code></summary>
 
-is the index of the last element to keep (following elements are trimmed), including the last element. Default is 0. Negative values are interpreted as starting from the end.
+is the index of the last element to keep (following elements are trimmed), including the last element. Negative values are interpreted as starting from the end.
 
 </details>
 
@@ -77,8 +75,7 @@ For more information about replies, see [Redis serialization protocol specificat
 Create two headphone products with maximum sound levels.
 
 ``` bash
-dragonfly> JSON.SET key $
-"[[{\"name\":\"Healthy headphones\",\"description\":\"Wireless Bluetooth headphones with noise-cancelling technology\",\"connection\":{\"wireless\":true,\"type\":\"Bluetooth\"},\"price\":99.98,\"stock\":25,\"colors\":[\"black\",\"silver\"],\"max_level\":[60,70,80]},{\"name\":\"Noisy headphones\",\"description\":\"Wireless Bluetooth headphones with noise-cancelling technology\",\"connection\":{\"wireless\":true,\"type\":\"Bluetooth\"},\"price\":99.98,\"stock\":25,\"colors\":[\"black\",\"silver\"],\"max_level\":[85,90,100,120]}]]"
+dragonfly> JSON.SET key $ '[{"name":"Healthy headphones","description":"Wireless Bluetooth headphones with noise-cancelling technology","connection":{"wireless":true,"type":"Bluetooth"},"price":99.98,"stock":25,"colors":["black","silver"],"max_level":[60,70,80]},{"name":"Noisy headphones","description":"Wireless Bluetooth headphones with noise-cancelling technology","connection":{"wireless":true,"type":"Bluetooth"},"price":99.98,"stock":25,"colors":["black","silver"],"max_level":[85,90,100,120]}]'
 OK
 ```
 

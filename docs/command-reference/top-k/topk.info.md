@@ -21,7 +21,12 @@ The `key` must already exist (created via [`TOPK.RESERVE`](./topk.reserve.md)); 
 
 ## Return
 
-[Array reply](https://valkey.io/topics/protocol/#arrays): A flat array of field-value pairs with the following fields:
+The reply shape depends on the protocol version:
+
+- RESP2: A flat [array reply](https://valkey.io/topics/protocol/#arrays) of field-value pairs.
+- RESP3: A map of field-value pairs.
+
+The reply contains the following fields:
 
 - `k`: The number of top items tracked.
 - `width`: The number of counters per hash function row.
@@ -34,13 +39,13 @@ The `key` must already exist (created via [`TOPK.RESERVE`](./topk.reserve.md)); 
 dragonfly> TOPK.RESERVE topk 5 20 7 0.9
 OK
 dragonfly> TOPK.INFO topk
-1) "k"
+1) k
 2) (integer) 5
-3) "width"
+3) width
 4) (integer) 20
-5) "depth"
+5) depth
 6) (integer) 7
-7) "decay"
+7) decay
 8) "0.9"
 ```
 ## See also

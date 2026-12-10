@@ -10,7 +10,7 @@ import PageTitle from '@site/src/components/PageTitle';
 
 ## Syntax
 
-    SORT_RO key [LIMIT offset count] [ASC | DESC] [ALPHA]
+    SORT_RO key [BY pattern] [LIMIT offset count] [GET pattern [GET pattern ...]] [ASC | DESC] [ALPHA]
 
 **Time complexity:** O(N+M\*log(M)) where N is the number of elements in the list or set to sort, and M the number of returned elements. When the elements are not sorted, complexity is O(N).
 
@@ -30,8 +30,6 @@ Dragonfly currently supports the following options for `SORT_RO`:
 - `ASC` / `DESC` - Sort order
 - `ALPHA` - Lexicographical sorting
 - `LIMIT offset count` - Limit results
-
-The following options are **not yet supported**:
 - `BY pattern` - Sort by external keys
 - `GET pattern` - Retrieve external keys
 

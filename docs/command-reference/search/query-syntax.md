@@ -24,12 +24,15 @@ Pass the query as one argument, in quotes if it contains spaces.
 | `"a b"~2` | The words in this order, with up to 2 other words between them |
 | `pre*`, `*suf`, `*inf*` | Words that start with, end with, or contain the text |
 | `w'p?th*n'` | Words that match a glob pattern |
+| `%word%`, `%%word%%`, `%%%word%%%` | Words within one, two or three edits of `word` |
 | `~a` | Does not filter; with scoring, documents that match `a` rank higher |
 | `a=>{$weight: 2}` | Doubles the score that `a` contributes |
 | `@price:[10 20]`, `@price:[(10 +inf]` | Values in a numeric range |
 | `@tags:{a \| b*}` | Documents with one of the tags |
 | `@loc:[13.405 52.52 10 km]` | Points within a radius |
 | `@attr:*` | Documents that have a value for `attr` |
+| `ismissing(@attr)` | Documents that have no value for `attr`; the attribute needs `INDEXMISSING` |
+| `@attr:""`, `@attr:{""}` | Documents with an empty string or an empty tag in `attr`; the attribute needs `INDEXEMPTY` |
 | `*` | All documents |
 | `$name` | The value of `name` from `PARAMS` |
 | `*=>[KNN 10 @vec $q]` | The 10 documents with the nearest vectors |
@@ -40,7 +43,7 @@ Pass the query as one argument, in quotes if it contains spaces.
 - A word matches documents that contain it in any `TEXT` attribute. Matching is case-insensitive, and words are stemmed: `learning` matches `learn`, and `runs` matches `running`. Attributes declared with `NOSTEM` are matched without stemming.
 - A word does not search `TAG`, `NUMERIC`, `GEO` or `VECTOR` attributes; use the operators below for them.
 - `@attr:` limits the next word, phrase, pattern or parenthesized group to the attribute `attr`. `@title:python basics` matches `python` in `title` and `basics` in any `TEXT` attribute; `@title:(python basics)` matches both words in `title`.
-- Attribute names are case-sensitive. Refer to a JSON path by its `AS` name from `FT.CREATE`.
+- Attribute names are case-sensitive. Refer to a JSON path by its `AS` name from `FT.CREATE`. Escape punctuation in a name with a backslash: `@user\.name:bob` searches the attribute `user.name`.
 - Stopwords are dropped from the query: `the python` is the same as `python`, and a query made of stopwords only matches nothing. Set the stopword list with `STOPWORDS` in [`FT.CREATE`](./ft.create.md).
 - A word that belongs to a synonym group, created with [`FT.SYNUPDATE`](./ft.synupdate.md), also matches the other words of the group.
 - `AS`, `KNN`, `EF_RUNTIME` and `VECTOR_RANGE` are keywords in any letter case. As plain words or tag values, they fail with `ERR Query syntax error`; to search for one, quote it: `"knn"` or `@tags:{"knn"}`.
@@ -67,6 +70,14 @@ Pass the query as one argument, in quotes if it contains spaces.
 - Patterns are not stemmed, but they also match the stems in the index: `*thon` matches `pythonic`, whose stem is `python`. They work in `TEXT` attributes and inside [tag](#tags) braces.
 - Suffix and infix patterns work on every `TEXT` attribute; `WITHSUFFIXTRIE` in `FT.CREATE` makes them faster.
 
+## Fuzzy matching
+
+- `%word%` matches the words that differ from `word` by one edit: an inserted, a deleted or a replaced letter. `%%word%%` allows two edits and `%%%word%%%` three. `%pythn%` matches `python`; `%pyhton%` does not, because two swapped letters count as two edits, while `%%pyhton%%` does.
+- Matching is case-insensitive. Like patterns, a fuzzy word also matches the stems in the index: `%progrm%` matches `programming`, whose stem is `program`.
+- The word can be a number or a [parameter](#parameters), as in `%$word%`, and spaces around it are allowed: `% word %`. Several words or a pattern between the percent signs, unbalanced percent signs and more than three of them are syntax errors.
+- Fuzzy matching works in `TEXT` attributes. Inside [tag](#tags) braces, it is a syntax error.
+- A fuzzy word combines with the other operators like any word: `@title:%pythn%`, `-%pythn%`, `~%pythn%`, `%pythn%=>{$weight: 2}`.
+
 ## Optional words and weights
 
 - `~condition` makes the condition optional: it never removes documents from the result, but when scores are computed, documents that match it get a higher score. A query made only of optional conditions, such as `~java`, matches all documents.
@@ -92,6 +103,12 @@ Pass the query as one argument, in quotes if it contains spaces.
 - `@attr:[lon lat radius unit]` matches points within `radius` of the point at longitude `lon` and latitude `lat`. `unit` is `m`, `km`, `mi` or `ft`, in any letter case; `radius` is an integer or a decimal.
 - Write `lon` and `lat` with a decimal point or a sign: `@loc:[13.0 52.0 100 km]` works, while `@loc:[13 52 100 km]` is a syntax error. Separate the four values with spaces only.
 - A `GEO` value must be a `lon,lat` string with the longitude first, such as `13.405,52.52`. A document whose `GEO` value cannot be parsed or is out of range, such as `13.40 52.52` or `52.52,113.36`, is not indexed at all.
+
+## Missing and empty values
+
+- `ismissing(@attr)` matches the documents that have no value for `attr`. The attribute must be declared with `INDEXMISSING` in [`FT.CREATE`](./ft.create.md). It works for every attribute type, and it combines with the other operators: `-ismissing(@nick)`, `@name:cid ismissing(@age)`.
+- `@attr:""` matches the documents whose `TEXT` attribute holds an empty string, and `@attr:{""}` matches the documents with an empty tag. The attribute must be declared with `INDEXEMPTY`. A [parameter](#parameters) with an empty value works the same way: `@attr:$p` or `@attr:{$p}`.
+- With `INDEXEMPTY`, an empty string is a value: `@attr:*` matches the document, and `ismissing(@attr)` does not.
 
 ## Parameters
 
@@ -139,18 +156,17 @@ filter=>[KNN k @attr $vector [EF_RUNTIME ef] [AS alias]]=>{$EF_RUNTIME: ef; $YIE
 
 ## Errors
 
-- `ERR Query syntax error`: the query cannot be parsed. `FT.PROFILE` returns `ERR query syntax error`. In `FT.HYBRID`, an invalid `SEARCH` query returns `ERR Query syntax error in SEARCH clause`, and an invalid `VSIM` `FILTER` expression returns `ERR KNN query error for VSIM field` for a `FLAT` vector attribute and `ERR Query syntax error in VSIM FILTER clause` for an `HNSW` one.
+- `ERR Query syntax error`: the query cannot be parsed. `FT.PROFILE` returns `ERR query syntax error`. In `FT.HYBRID`, an invalid `SEARCH` query returns `ERR Query syntax error in SEARCH clause`, and an invalid `VSIM` `FILTER` expression returns `ERR Query syntax error in VSIM FILTER clause`.
 - `ERR Invalid field: <name>`: the attribute is not in the schema, or is an `HNSW` vector attribute used where `HNSW` is not supported, such as `@vec:*` or a `VECTOR_RANGE` in the filter of a KNN query on the same attribute.
 - `ERR Wrong access type for field: <name>`: the operator does not fit the attribute type, such as a word on a `NUMERIC` attribute.
+- `ERR 'ismissing' requires defining the field with 'INDEXMISSING': <name>`: `ismissing()` is used on an attribute declared without `INDEXMISSING`.
+- ``ERR Use `INDEXEMPTY` in field creation in order to index and query for empty strings``: an empty string is searched in an attribute declared without `INDEXEMPTY`.
 - `ERR Query string is too long, max length is 10240 bytes`: the query is longer than `search.query-string-bytes`, which you can change with [`FT.CONFIG`](./ft.config.md).
-
-Only `FT.SEARCH` and `FT.PROFILE` return the `Invalid field` and `Wrong access type` errors. `FT.AGGREGATE` returns no rows instead, and in `FT.HYBRID` the `SEARCH` query or `FILTER` expression that contains the error matches nothing.
 
 ## Differences from Valkey Search
 
 The [Valkey Search query syntax](https://valkey.io/topics/search-query/) page describes a related but different dialect. Compared with it, Dragonfly:
 
-- Has no fuzzy matching: `%term%` is a syntax error.
 - Does not accept `AS` or `EF_RUNTIME` inside the `VECTOR_RANGE` brackets, such as `@vec:[VECTOR_RANGE 0.5 $q AS dist]`, or `HYBRID_POLICY` inside the KNN brackets. Both are syntax errors; name the distance with `=>{$YIELD_DISTANCE_AS: dist}` instead.
 - Requires spaces in tag values to be escaped or quoted: `@color:{hello world}` is a syntax error.
 - Does not accept exponent notation in numeric ranges, such as `@price:[-inf (1e2]`.
@@ -337,6 +353,45 @@ dragonfly> FT.SEARCH shops -@tags:* NOCONTENT
 </details>
 
 <details open>
+<summary><b>Fuzzy matching, missing and empty values</b></summary>
+
+`miler` is one edit away from `miller` and two edits away from `muller`.
+`person:2` has an empty `nick`, which `@nick:*` counts as a value, and `person:3` has none.
+
+```shell
+dragonfly> FT.CREATE people ON HASH PREFIX 1 person: SCHEMA name TEXT nick TEXT INDEXMISSING INDEXEMPTY age NUMERIC INDEXMISSING
+OK
+dragonfly> HSET person:1 name "Ann Miller" nick annie age 30
+(integer) 3
+dragonfly> HSET person:2 name "Bob Muller" nick ""
+(integer) 2
+dragonfly> HSET person:3 name "Cid Stone"
+(integer) 1
+dragonfly> FT.SEARCH people %miler% NOCONTENT
+1) (integer) 1
+2) "person:1"
+dragonfly> FT.SEARCH people %%miler%% NOCONTENT
+1) (integer) 2
+2) "person:2"
+3) "person:1"
+dragonfly> FT.SEARCH people ismissing(@nick) NOCONTENT
+1) (integer) 1
+2) "person:3"
+dragonfly> FT.SEARCH people ismissing(@age) NOCONTENT
+1) (integer) 2
+2) "person:3"
+3) "person:2"
+dragonfly> FT.SEARCH people '@nick:""' NOCONTENT
+1) (integer) 1
+2) "person:2"
+dragonfly> FT.SEARCH people @nick:* NOCONTENT
+1) (integer) 2
+2) "person:2"
+3) "person:1"
+```
+</details>
+
+<details open>
 <summary><b>Parameters</b></summary>
 
 ```shell
@@ -417,7 +472,7 @@ dragonfly> FT.SEARCH items "*=>[KNN 2 @vec $q AS dist]" RETURN 1 dist PARAMS 2 q
    2) "0"
 4) "item:2"
 5) 1) "dist"
-   2) "0.632455587387085"
+   2) "0.632455587387"
 dragonfly> FT.SEARCH items "@color:{red}=>[KNN 2 @vec $q]=>{$EF_RUNTIME: 50; $YIELD_DISTANCE_AS: dist}" RETURN 1 dist PARAMS 2 q "\x00\x00\x80?\x00\x00\x00\x00"
 1) (integer) 2
 2) "item:1"
@@ -425,7 +480,7 @@ dragonfly> FT.SEARCH items "@color:{red}=>[KNN 2 @vec $q]=>{$EF_RUNTIME: 50; $YI
    2) "0"
 4) "item:3"
 5) 1) "dist"
-   2) "1.4142135381698608"
+   2) "1.41421353817"
 dragonfly> FT.SEARCH items "@vec:[VECTOR_RANGE 0.7 $q]=>{$YIELD_DISTANCE_AS: dist; $EPSILON: 0.1}" SORTBY dist RETURN 1 dist PARAMS 2 q "\x00\x00\x80?\x00\x00\x00\x00"
 1) (integer) 2
 2) "item:1"
@@ -433,7 +488,7 @@ dragonfly> FT.SEARCH items "@vec:[VECTOR_RANGE 0.7 $q]=>{$YIELD_DISTANCE_AS: dis
    2) "0"
 4) "item:2"
 5) 1) "dist"
-   2) "0.632455587387085"
+   2) "0.632455587387"
 ```
 </details>
 

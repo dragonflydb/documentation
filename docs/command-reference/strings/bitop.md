@@ -47,7 +47,7 @@ OK
 dragonfly> BITOP AND result key1 key2
 (integer) 6
 dragonfly> GET result
-"\x60\x60\x04\x00\x00\x00"
+"`bc`ab"
 ```
 
 ### Combining Multiple Keys with the `OR` Operation

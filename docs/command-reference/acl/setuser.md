@@ -143,7 +143,7 @@ Verify the users and their database restrictions using `ACL LIST`:
 ```shell
 dragonfly> ACL LIST
 1) "user default on nopass ~* &* +@all $all"
-2) "user alice on #... ~* &* +@all $0"
-3) "user bob on #... ~* &* +@all $3"
-4) "user charlie on #... ~* &* +@all $all"
+2) "user alice on #... ~* resetchannels +@all $0"
+3) "user bob on #... ~* resetchannels +@all $3"
+4) "user charlie on #... ~* resetchannels +@all $all"
 ```

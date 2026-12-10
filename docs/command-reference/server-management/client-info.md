@@ -24,8 +24,9 @@ appends a set of placeholder fields, and has no trailing newline.
 
 ## Return
 
-[Bulk string reply](https://valkey.io/topics/protocol/#bulk-strings): a single line of `property=value` fields separated by spaces.
-Dragonfly returns a bulk string on RESP3 connections too, where Valkey returns a verbatim string.
+On a RESP2 connection, the command returns a [bulk string reply](https://valkey.io/topics/protocol/#bulk-strings).
+On a RESP3 connection, it returns a verbatim string.
+The reply is a single line of `property=value` fields separated by spaces.
 
 Passing any argument returns `ERR syntax error`.
 
@@ -37,7 +38,7 @@ The fields appear in the following order. Fields marked as optional are printed 
 - `addr`: the address and port of the client.
 - `laddr`: the local address and port that the client connected to.
 - `fd`: the file descriptor of the socket.
-- `name`: the connection name. A new connection reports its client ID here until a name is set with
+- `name`: the connection name. The value is empty until a name is set with
   [`CLIENT SETNAME`](./client-setname.md) or the `SETNAME` option of [`HELLO`](./hello.md).
   After `CLIENT SETNAME ""`, the value is empty.
 - `tls` (optional): the TLS version and cipher of a TLS connection, as `version|cipher`.
@@ -54,10 +55,10 @@ The fields appear in the following order. Fields marked as optional are printed 
 - `tot-read-calls`: the number of socket read calls.
 - `tot-dispatches`: the number of commands and messages queued on the connection for dispatch.
 - `db`: the index of the selected database.
-- `flags` (optional): Dragonfly-specific letters, printed only when at least one applies:
-  `a` (the command runs on the asynchronous dispatch path, as pipelined commands do),
-  `t` (the connection is closing), `P` (the connection has Pub/Sub subscriptions),
-  and `b` (the connection is blocked by a blocking command).
+- `flags`: one or more letters:
+  `A` (the connection is closing), `P` (the connection has Pub/Sub subscriptions),
+  `b` (the connection is blocked by a blocking command), `t` (`CLIENT TRACKING` is enabled),
+  or `N` when no flag applies.
   A blocked connection runs `CLIENT INFO` only after the blocking command returns,
   so `b` shows up only in the `CLIENT LIST` lines of other connections.
 - `phase`: the connection phase (`setup`, `readsock`, `process`, `send`, `scheduled`, `shutting_down` or `preclose`).
@@ -71,14 +72,14 @@ Fields that Valkey reports, such as `user`, `cmd`, `resp`, `redir`, `watch` and 
 
 ## Examples
 
-The ID (also the default `name`), addresses, file descriptor, `irqmatch`, `age`, `idle` and the counters
+The ID, addresses, file descriptor, `irqmatch`, `age`, `idle` and the counters
 vary between connections and runs.
 
 ```shell
 dragonfly> CLIENT INFO
-"id=60 addr=127.0.0.1:48370 laddr=127.0.0.1:6379 fd=40 name=60 tid=0 irqmatch=1 pipeline=1 pbuf=320 age=0 idle=0 tot-cmds=2 tot-net-in=61 tot-read-calls=3 tot-dispatches=3 db=0 phase=process lib-name= lib-ver= qbuf=0 qbuf-free=0 obl=0 argv-mem=0 oll=0 omem=0 tot-mem=0 multi=0 psub=0 sub=0"
+"id=2 addr=127.0.0.1:55360 laddr=127.0.0.1:6379 fd=40 name= tid=0 irqmatch=1 pipeline=1 pbuf=320 age=0 idle=0 tot-cmds=3 tot-net-in=89 tot-read-calls=4 tot-dispatches=4 db=0 flags=N phase=process lib-name= lib-ver= qbuf=0 qbuf-free=0 obl=0 argv-mem=0 oll=0 omem=0 tot-mem=0 multi=0 psub=0 sub=0"
 dragonfly> CLIENT SETNAME worker-1
 OK
 dragonfly> CLIENT INFO
-"id=60 addr=127.0.0.1:48370 laddr=127.0.0.1:6379 fd=40 name=worker-1 tid=0 irqmatch=1 pipeline=1 pbuf=320 age=0 idle=0 tot-cmds=4 tot-net-in=130 tot-read-calls=5 tot-dispatches=5 db=0 phase=process lib-name= lib-ver= qbuf=0 qbuf-free=0 obl=0 argv-mem=0 oll=0 omem=0 tot-mem=0 multi=0 psub=0 sub=0"
+"id=2 addr=127.0.0.1:55360 laddr=127.0.0.1:6379 fd=40 name=worker-1 tid=0 irqmatch=1 pipeline=1 pbuf=320 age=0 idle=0 tot-cmds=7 tot-net-in=214 tot-read-calls=8 tot-dispatches=8 db=0 flags=N phase=process lib-name= lib-ver= qbuf=0 qbuf-free=0 obl=0 argv-mem=0 oll=0 omem=0 tot-mem=0 multi=0 psub=0 sub=0"
 ```

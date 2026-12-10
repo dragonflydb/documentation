@@ -57,10 +57,10 @@ dragonfly> XGROUP CREATE mystream mygroup 0
 OK
 
 dragonfly> XREADGROUP GROUP mygroup myconsumer STREAMS mystream >
-1) "mystream"
-2) 1) 1) "16082358984-0"
-      2) 1) "field1"
-         2) "value1"
+1) 1) "mystream"
+   2) 1) 1) "16082358984-0"
+         2) 1) "field1"
+            2) "value1"
 ```
 
 ### Reading Specific Number of Messages

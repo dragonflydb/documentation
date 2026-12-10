@@ -18,7 +18,7 @@ import PageTitle from '@site/src/components/PageTitle';
 
 Returns usage information and properties of the Bloom filter stored at `key`.
 Without a selector, the command returns all available properties. With a
-selector, it returns only that property's value.
+selector, it returns information for only that property.
 
 ## Selectors
 
@@ -40,10 +40,13 @@ Dragonfly v1.40.0 supports the five selectors listed above. The `ERROR`,
 
 ## Return
 
-- [Array reply](https://valkey.io/topics/protocol/#arrays): alternating property
-  names and integer values when no selector is provided.
-- [Integer reply](https://valkey.io/topics/protocol/#integers): the requested
-  property value when a selector is provided.
+- With RESP2, [Array reply](https://valkey.io/topics/protocol/#arrays):
+  alternating property names and integer values when no selector is provided,
+  or a one-element array containing the requested value when a selector is
+  provided.
+- With RESP3, map reply: property names mapped to integer values, containing
+  all properties when no selector is provided or one property when a selector
+  is provided.
 - [Error reply](https://valkey.io/topics/protocol/#simple-errors): if `key` does
   not exist, contains a different data type, or the selector is unsupported.
 
@@ -59,19 +62,19 @@ dragonfly> BF.MADD visitors alice bob carol
 3) (integer) 1
 
 dragonfly> BF.INFO visitors
- 1) "Capacity"
+ 1) Capacity
  2) (integer) 1485
- 3) "Size"
+ 3) Size
  4) (integer) 2136
- 5) "Number of filters"
+ 5) Number of filters
  6) (integer) 1
- 7) "Number of items inserted"
+ 7) Number of items inserted
  8) (integer) 3
- 9) "Expansion rate"
+ 9) Expansion rate
 10) (integer) 2
 
 dragonfly> BF.INFO visitors ITEMS
-(integer) 3
+1) (integer) 3
 ```
 
 ## See also

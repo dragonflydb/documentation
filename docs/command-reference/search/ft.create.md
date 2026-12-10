@@ -11,10 +11,10 @@ description: Creates an index with the given spec
       [PREFIX count prefix [prefix ...]]
       [STOPWORDS count [words...]]
       SCHEMA field_name [AS alias] TEXT | TAG | NUMERIC | VECTOR | GEO [ SORTABLE ]
-      [NOINDEX] [ field_name [AS alias] TEXT | TAG | NUMERIC | VECTOR | GEO [ SORTABLE ] [NOINDEX] ...]
+      [NOINDEX] [INDEXMISSING] [INDEXEMPTY] [ field_name [AS alias] TEXT | TAG | NUMERIC | VECTOR | GEO [ SORTABLE ] [NOINDEX] [INDEXMISSING] [INDEXEMPTY] ...]
 
 **Time complexity:** O(K) at creation where K is the number of fields, O(N) if scanning the keyspace is triggered, where N is the number of keys in the keyspace.
-**ACL categories:** @ft_search, @slow, @write
+**ACL categories:** @ft_search
 
 ## Description
 
@@ -52,7 +52,8 @@ Field types are:
    * `WITHSUFFIXTRIE` - builds a suffix trie for efficient suffix and infix queries.
 
  - `TAG [SEPARATOR {char}] [CASESENSITIVE] [WITHSUFFIXTRIE]` - Allows exact-match queries, such as categories or primary keys, against the value in this attribute.
-   * `SEPARATOR {char}` - indicates how text is split into individual tags. Default is `,`.
+   * `SEPARATOR {char}` - indicates how text is split into individual tags. For hash fields, the default is `,`.
+     For JSON fields, a string is one tag unless `SEPARATOR` is given, and each string of a JSON array is a tag.
    * `CASESENSITIVE` - preserve original case for tags. Default is case insensitive.
    * `WITHSUFFIXTRIE` - builds a suffix trie for efficient suffix and infix queries.
    For more information, see [Valkey Search data formats](https://valkey.io/topics/search-data-formats/).
@@ -87,11 +88,15 @@ Field options are:
 
  - `NOINDEX` - Attributes can have the `NOINDEX` option, which means they will not be indexed. This is useful in conjunction with `SORTABLE`, to create attributes whose update using PARTIAL will not cause full reindexing of the document. If an attribute has NOINDEX and doesn't have SORTABLE, it will just be ignored by the index.
 
+ - `INDEXMISSING` - also indexes the documents that have no value for the attribute, so that the query `ismissing(@attribute)` can find them. It cannot be combined with `NOINDEX`.
+
+ - `INDEXEMPTY` - also indexes empty strings in `TEXT` and `TAG` attributes, so that the queries `@attribute:""` and `@attribute:{""}` can find them.
+   On other attribute types, the option is accepted and has no effect.
+
 :::note About ignored field options
 The following field options are accepted but ignored for compatibility with Redis:
 - `UNF` - kept in the index definition and listed by [`FT.INFO`](./ft.info.md)
 - `PHONETIC` - ignored with its argument
-- `INDEXMISSING`, `INDEXEMPTY` - kept in the index definition and listed by [`FT.INFO`](./ft.info.md) (`INDEXEMPTY` only on `TEXT` and `TAG` fields); `INDEXMISSING` cannot be combined with `NOINDEX`
 :::
 
 </details>
@@ -112,10 +117,6 @@ currently supports `HASH` (default) and `JSON`.
 tells the index which keys it should index.
 You can add several prefixes to index.
 Because the argument is optional, the default is `*` (all keys).
-
-:::note About `PREFIX`
-Currently, Dragonfly supports only one prefix (i.e., `PREFIX 1 my_prefix`), if the `PREFIX` option is used.
-:::
 </details>
 
 <a name="STOPWORDS"></a>

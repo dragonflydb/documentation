@@ -26,19 +26,19 @@ client.
 ## Examples
 
 ```shell
-user:1> PSUBSCRIBE h[ae]llo
+user:1> PSUBSCRIBE ha* he*
 ---
 dragonfly> PUBLISH hallo message
 dragonfly> PUBLISH hello message
 ---
 user:1>
-recieved 'message' in hello
-recieved 'message' in hallo
-user:1> PUNSUBSCRIBE hallo
+received 'message' in hello
+received 'message' in hallo
+user:1> PUNSUBSCRIBE ha*
 ---
 dragonfly> PUBLISH hallo message2
 dragonfly> PUBLISH hello message2
 ---
 user:1>
-recieved 'message' in hello
+received 'message2' in hello
 ```

@@ -70,7 +70,7 @@ dragonfly> XREADGROUP GROUP mygroup consumer-1 COUNT 1 STREAMS mystream >
 Set the last delivered ID for a consumer group to the latest stream entry:
 
 ```shell
-dragonfly>XGROUP CREATE mystream mygroup $ MKSTREAM
+dragonfly> XGROUP CREATE mystream mygroup $ MKSTREAM
 OK
 
 dragonfly> XADD mystream * field1 value1

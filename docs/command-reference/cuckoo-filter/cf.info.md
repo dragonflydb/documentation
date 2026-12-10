@@ -19,7 +19,7 @@ Returns information about the Cuckoo filter at `key`.
 
 ## Return
 
-[Array reply](https://valkey.io/topics/protocol/#arrays) of alternating field names and values:
+Under RESP2, a flat [Array reply](https://valkey.io/topics/protocol/#arrays) of alternating field names and values. Under RESP3, a map containing the following fields and values:
 
 - `Size`: memory used by the filter, in bytes.
 - `Number of buckets`: configured base number of buckets in the initial sub-filter.
@@ -42,21 +42,21 @@ dragonfly> CF.ADD cf foo
 (integer) 1
 
 dragonfly> CF.INFO cf
- 1) "Size"
+ 1) Size
  2) (integer) 1136
- 3) "Number of buckets"
+ 3) Number of buckets
  4) (integer) 256
- 5) "Number of filters"
+ 5) Number of filters
  6) (integer) 1
- 7) "Number of items inserted"
+ 7) Number of items inserted
  8) (integer) 1
- 9) "Number of items deleted"
+ 9) Number of items deleted
 10) (integer) 0
-11) "Bucket size"
+11) Bucket size
 12) (integer) 4
-13) "Expansion rate"
+13) Expansion rate
 14) (integer) 2
-15) "Max iterations"
+15) Max iterations
 16) (integer) 10
 
 dragonfly> CF.INFO no_such_key

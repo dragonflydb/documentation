@@ -14,7 +14,7 @@ import PageTitle from '@site/src/components/PageTitle';
 
 **Time complexity:** O(1) on average per shard.
 
-**ACL categories:** @ft_search, @slow, @write
+**ACL categories:** @ft_search
 
 Adds an alternate name for an existing search index. Applications can query
 the alias with [`FT.SEARCH`](./ft.search.md) and later switch it to another

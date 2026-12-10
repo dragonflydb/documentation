@@ -19,22 +19,16 @@ import PageTitle from '@site/src/components/PageTitle';
 Clears connection-scoped state without closing the connection. Dragonfly:
 
 - Aborts an active `MULTI` transaction and unwatches all keys.
-- Removes channel and pattern Pub/Sub subscriptions.
+- Removes channel, shard channel, and pattern Pub/Sub subscriptions.
 - Exits `MONITOR` mode.
 - Disables `CLIENT TRACKING`.
 - Selects database 0.
+- Clears the name set with `CLIENT SETNAME`.
 - Switches the connection back to RESP2.
 - Restores the default ACL identity and clears authentication.
 
 If authentication is required, the client must call `AUTH` again after
 `RESET`. The command changes only connection state; it does not delete data.
-
-:::note Dragonfly v1.40 compatibility
-
-Dragonfly preserves the name set with `CLIENT SETNAME` when the connection is
-reset. Valkey clears the client name.
-
-:::
 
 ## Return
 

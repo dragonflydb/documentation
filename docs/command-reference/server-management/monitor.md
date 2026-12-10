@@ -64,8 +64,6 @@ via `telnet`.
 Because of security concerns, no administrative commands are logged
 by `MONITOR`'s output and sensitive data is redacted in the command `AUTH`.
 
-Furthermore, the command `QUIT` is also not logged.
-
 ## Cost of running MONITOR
 
 Because `MONITOR` streams back **all** commands, its use comes at a cost.
