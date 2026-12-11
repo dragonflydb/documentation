@@ -37,6 +37,8 @@ When migrating from a Redis instance:
 - Dive into the [Replication](./01-from-redis-instance/01-replication.md) technique for enhanced data consistency and reduced downtime.
 - For a more intricate configuration offering minimal to no downtime, explore the [Sentinel Promotion](./01-from-redis-instance/02-sentinel-promotion.md) technique.
 
+For a version-by-version walkthrough of every pattern, from Redis 2.6 through 8.x and Valkey 7.2 through 9.x, read the [Migration Guide](./03-migration-guide.md).
+
 ## Embracing the Dragonfly Advantage
 
 By embracing our migration techniques, you'll unlock the full potential of Dragonfly while safeguarding the integrity and availability of your applications.
