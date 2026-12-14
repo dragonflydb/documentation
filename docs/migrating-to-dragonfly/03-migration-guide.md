@@ -39,7 +39,7 @@ Quick Tips, marked with the Dragonfly logo, give the short version of a section:
 
 ### A Moving Target
 
-The facts come from the Dragonfly compatibility table, the Dragonfly release notes, and public GitHub issues. Dragonfly verifies its table against Dragonfly v2.1.0 and Redis 8.6.4. "Fully supported" does not mean byte-for-byte identical behavior.
+The facts come from the Dragonfly compatibility table, the Dragonfly release notes, and public GitHub issues. Dragonfly verifies its table against Dragonfly v2.2.0 and Redis 8.6.4. "Fully supported" does not mean byte-for-byte identical behavior.
 
 **Dragonfly adds commands in each release, so check the table or reach out to the Dragonfly team if a command is in question.**
 
@@ -94,7 +94,7 @@ dragonfly --dir /data --dbfilename dump
 
 Use this pattern when the data is durable, writes continue, and the pause must be near zero.
 
-1. Pick a tool: REPLICAOF, or RedisShake.
+1. Pick a tool: REPLICAOF, RedisShake, or r2dfly (see Appendix B).
 2. Start the full copy.
 3. Let the tool stream new writes.
 4. Watch the lag until it is near zero.
@@ -119,7 +119,7 @@ Dragonfly documents replication from Redis OSS up to version 6.2. It has no part
 | Data can be rebuilt (cache) | Use | Not needed | Not needed |
 | Durable data, pause is acceptable | No | Use | Possible |
 | Durable data, no pause | No | No | Use |
-| Source blocks PSYNC | Use if cache | Use | scan_reader + KSN (keyspace notifications) |
+| Source blocks PSYNC | Use if cache | Use | RedisShake scan_reader with keyspace notifications |
 | Source uses module types | Check API | Test load | Test parser |
 
 :::tip Quick Tip
@@ -164,6 +164,7 @@ No data moves in a connection swap, but your application still sends every comma
 
 - **RDB version.** Dragonfly 2.x loads RDB 5 to 12. From v2.1 it also reads newer files when it knows every key type in them. Test newer files first.
 - **Module types.** JSON loads. Other module types may not load. Test each type.
+- **Hash field TTLs.** Dragonfly v2.1 and earlier refuse a Redis 7.4 or later file that holds hashes with field TTLs. Use Dragonfly v2.2 or later.
 - **Slot info.** Dragonfly drops RDB 12 slot data without a warning. The keys load.
 - **Write gap.** Writes after BGSAVE are not in the file.
 - **TTL.** Keys with a short TTL can expire during the copy.
@@ -197,13 +198,21 @@ redis-cli ACL LIST
 head -c 9 dump.rdb
 ```
 
+**Run the checks in one pass.** The script [`migration_check.py`](https://github.com/dragonflydb/field-engineering/blob/main/r2dfly-nifi/migration_check.py) runs steps 1 to 5 against your source and your Dragonfly target. It reports each gap it finds and names the section of this guide that fixes it. It also suggests a copy tool. The script is read-only: it never writes and never starts replication. It needs Python 3.8 or later and no other packages. It does not read the RDB file, so do step 6 by hand.
+
+```bash
+python3 migration_check.py redis://SOURCE_HOST:6379 redis://DRAGONFLY_HOST:6379
+```
+
+**Size the target.** Dragonfly needs room for all of your data. Compare the source's `used_memory` (from `INFO memory`) with the target's `maxmemory`, and set Dragonfly's `--maxmemory` flag or Cloud datastore size above it. Dragonfly needs at least 256 MB per thread, and it exits at start-up with less. After a test load, check `used_memory` on Dragonfly, because the same data can use a different amount of memory on each engine.
+
 :::tip Quick Tip
 Run INFO commandstats on the source. The real command list is often much shorter than you expect.
 :::
 
 ### Map your version to its RDB file
 
-The first nine bytes of an RDB file show the version, for example `REDIS0011`.
+The first nine bytes of an RDB file show the version, for example `REDIS0011`. For Redis 8.6 and later, read the header and run a test load before you plan the date. Record the RDB version you find, because it will help with future or repeated migrations.
 
 | Source version | RDB version | Dragonfly 2.x snapshot load |
 | --- | --- | --- |
@@ -213,14 +222,13 @@ The first nine bytes of an RDB file show the version, for example `REDIS0011`.
 | Redis 5.0 and 6.x | 9 | Loads |
 | Redis 7.0 | 10 | Loads |
 | Redis 7.2, Valkey 7.2 | 11 | Loads. Listpack sets convert at load. |
-| Redis 7.4 | 12 | Loads. Dragonfly drops slot info. |
-| Valkey 9.x | See header | Loads from Dragonfly v2.0.0 |
+| Redis 7.4 | 12 | Loads. Dragonfly drops slot info. Hashes with field TTLs need Dragonfly v2.2. |
 | Valkey 8.0 and 8.1 | 11 | Loads |
-| Redis 8.0 to 8.4 | 12 | Loads |
+| Valkey 9.x | See header | Loads from Dragonfly v2.0.0 |
+| Redis 8.0 to 8.4 | 12 | Loads. Hashes with field TTLs need Dragonfly v2.2. |
 | Redis 8.6 | 13 | Dragonfly v2.0 refuses the file. v2.1 reads it when it knows every key type in it. Test a load. |
 | Redis 8.8 | 14 | Same as Redis 8.6. Array keys do not load. Test a load. |
 
-For Redis 8.6 and later, read the header and run a test load before you plan the date. Record the RDB version you find, because it will help with future or repeated migrations.
 
 ## Chapter 4: Redis 2.6 to 5.0
 
@@ -264,11 +272,16 @@ Dragonfly does not load external modules. It ships its own versions of JSON, sea
 | Redis module | Dragonfly 2.x | Workaround |
 | --- | --- | --- |
 | RedisJSON | Native JSON.* commands | No change. RDB JSON loads from v1.16. |
-| RedisBloom: Bloom | BF.* partial | Use BF.RESERVE then BF.MADD. No EXPANSION. |
-| RedisBloom: Cuckoo | CF.* mostly | No CF.SCANDUMP. Rebuild the filter. |
-| RedisBloom: Top-K, CMS | TOPK.*, CMS.* supported | Rebuild from TOPK.LIST if RESTORE fails. |
+| RedisBloom: Bloom | BF.* partial. No EXPANSION. | The data cannot be moved. Create new filters and refill them from your source data. |
+| RedisBloom: Cuckoo | CF.* mostly. No CF.SCANDUMP. | The data cannot be moved. Create new filters and refill them from your source data. |
+| RedisBloom: Count-Min Sketch | CMS.* supported | The data cannot be moved. Create new sketches and refill them from your source data. |
+| RedisBloom: Top-K | TOPK.* supported | If RESTORE fails, rebuild each key from TOPK.LIST. r2dfly does this for you. |
 | RediSearch | FT.* mostly | Rewrite queries if needed. See Chapter 8. |
 | Any other module | MODULE LOAD unsupported | Move the logic to the application. |
+
+:::warning Stop
+No tool can move Bloom, Cuckoo or Count-Min Sketch data from Redis to Dragonfly. The commands work, so the application can build new filters and sketches there.
+:::
 
 ### RedisGraph is not available
 
@@ -419,7 +432,7 @@ RDB 11 and RDB 12 load into Dragonfly 2.x. Most gaps in these versions are small
 | Feature | Result in Dragonfly 2.x |
 | --- | --- |
 | Listpack sets (7.2, RDB 11) | Load. Dragonfly converts them at load. |
-| Hash field TTL: HEXPIRE (7.4) | Supported |
+| Hash field TTL: HEXPIRE (7.4) | Commands supported. Snapshots and RESTORE with field TTLs need Dragonfly v2.2. |
 | RDB 12 files (7.4) | Load. Dragonfly drops slot info without a warning. |
 | CLIENT NO-EVICT (7.0), NO-TOUCH (7.2) | **STOP.** Unsupported. |
 | OBJECT ENCODING | Unsupported. See Chapter 10. |
@@ -743,21 +756,15 @@ The script [`migration_check.py`](https://github.com/dragonflydb/field-engineeri
 
 Complete each step in order. Do not start a step until the last step passes.
 
-- [ ] Run the full test suite against Dragonfly.
-- [ ] Check each ACL user with ACL DRYRUN.
-- [ ] Load all Lua scripts with SCRIPT LOAD.
-- [ ] Check that the migration lag is near zero.
-- [ ] Compare DBSIZE and sample keys of each type.
-- [ ] If clients use client-side caching, switch all caching clients of a keyspace at the same time, or turn caching off during the switch. Invalidation messages do not cross engines, so a client that still reads the old engine keeps stale values.
-- [ ] Switch one service. Watch errors for one hour.
-- [ ] Switch the other services.
-- [ ] Keep the source running until you trust the result.
-
-:::tip Quick Tip
-Keep the old engine running until you trust the result. A rollback plan costs little. A missing one can cost a lot.
-:::
-
-Dragonfly cannot be a replication master for Redis. To keep the old engine current after cutover, run a reverse sync with r2dfly's reconcile mode or with RedisShake.
+1. Run the full test suite against Dragonfly.
+2. Check each ACL user with ACL DRYRUN.
+3. Load all Lua scripts with SCRIPT LOAD.
+4. Check that the migration lag is near zero.
+5. Compare DBSIZE and sample keys of each type.
+6. If clients use client-side caching, switch all caching clients of a keyspace at the same time, or turn caching off during the switch. Invalidation messages do not cross engines, so a client that still reads the old engine keeps stale values.
+7. Switch one service. Watch errors for one hour.
+8. Switch the other services.
+9. Keep the source running until you trust the result. Dragonfly cannot be a replication master for Redis, so keep the source current with a reverse sync from r2dfly's reconcile mode or RedisShake.
 
 ## Appendix A: Quick Reference
 
@@ -772,6 +779,8 @@ Each of the following items has no practical workaround inside Dragonfly 2.x. Ke
 | AOF: BGREWRITEAOF, WAITAOF | All versions. Dragonfly v2.1 has experimental AOF of its own. |
 | OBJECT ENCODING, FREQ, IDLETIME | All versions |
 | Redis cluster slot admin tools | All cluster versions |
+| Bloom, Cuckoo and Count-Min Sketch data. The commands work, but no tool can move the data. | Redis Stack on Redis 6.x and 7.x, Redis 8.x |
+| Array keys. Dragonfly v2.2 has no array type. | Redis 8.8 and later |
 | SHUTDOWN ABORT | Redis 7.0 and later |
 
 ### Where to get help
@@ -794,7 +803,7 @@ Read the compatibility table again before each migration. Dragonfly adds command
 
 [r2dfly-nifi](https://github.com/dragonflydb/field-engineering/tree/main/r2dfly-nifi) is an open-source migration tool (Apache 2.0 license since December 2026) from Redis, Valkey or Dragonfly to Dragonfly. It runs as custom processors inside [Apache NiFi](https://nifi.apache.org/). Scripts drive it from one TOML file or from command-line options, so you do not build the NiFi flow by hand.
 
-This appendix describes r2dfly-nifi at commit 86fa0cc (10 December 2026), the latest version on `main`.
+This appendix describes r2dfly-nifi release r2dfly-A-016 (12 December 2026).
 
 | Area | December 2026 |
 | --- | --- |
@@ -805,7 +814,7 @@ This appendix describes r2dfly-nifi at commit 86fa0cc (10 December 2026), the la
 | Source that blocks CONFIG GET | Warns and continues |
 | How keys are written | RESTORE where a start-up probe shows the target takes that type and encoding, typed commands otherwise |
 | Stream pending entries and consumers | Kept |
-| Hash field TTLs | Kept, at one-second precision |
+| Hash field TTLs | Kept, at one-second precision. Dragonfly reads a field TTL back one second high, for example 3601 for a 3600-second TTL. |
 | Source load on a standalone source | One SCAN per source shard, optional replica reads, self-throttling |
 | Cluster failover or resharding | Followed (with the replication live source) |
 | Gaps no stream reports (FLUSHALL, dropped events) | Found and repaired by a reconciler |
@@ -832,13 +841,13 @@ In every mode, r2dfly copies the current value of each changed key. It does not 
 **Cutover.** `cutover.sh` reports LAGGING, NOT_SAFE, UNREVIEWED or SAFE. With `--writes-stopped`, it waits for the flow to drain and runs full reconcile passes until one finds no difference.
 
 ```bash
-./continuous-migration.sh \
+scripts/continuous-migration.sh \
   --source-connection-string redis://source-host:6379 \
   --target-connection-string rediss://default:password@target-host:6385 \
   --live-source replication
 
-./cutover.sh                    # wait for the live phase to catch up
-./cutover.sh --writes-stopped   # after you stop application writes
+scripts/cutover.sh                    # wait for the live phase to catch up
+scripts/cutover.sh --writes-stopped   # after you stop application writes
 ```
 
 ### Measured against RedisShake
@@ -874,10 +883,11 @@ For a one-time copy of many small keys, RedisShake sync_reader is about 1.7-2.1X
 ### Limits to know before you start
 
 - **Bloom, Cuckoo and Count-Min Sketch keys from Redis cannot reach Dragonfly** with any tool. Dragonfly rejects RedisBloom dump payloads, and a Bloom filter does not keep its items. r2dfly dead-letters each one with the reason.
-- **Redis 8 array keys cannot reach Dragonfly,** because Dragonfly v2.1 has no array type. r2dfly dead-letters each one with the reason.
+- **Redis 8 array keys cannot reach Dragonfly,** because Dragonfly v2.2 has no array type. r2dfly dead-letters each one with the reason.
 - **The reconciler removes target keys that the source does not have,** by default. That is how a source `FLUSHALL` reaches the target. If the target holds data of its own, use `--reconcile-spare-target-keys` with a mode such as `ALL_KEYS`.
 - **Top-K counts can differ** slightly when items collide, because, as a probabilistic data type, Dragonfly's Top-K sometimes counts differently from RedisBloom's.
-- **Dragonfly 2.0.2 rejects DUMP payloads from Redis 8 and Valkey 9,** and Redis 7.4 hashes with field TTLs. r2dfly copies these keys with typed commands instead.
+- **Dragonfly v2.1 and v2.2 can lose a Top-K key** while r2dfly rebuilds it. r2dfly retries the key once, then dead-letters it with the reason.
+- **Dragonfly 2.0.2 rejects DUMP payloads from Redis 8 and Valkey 9,** and Dragonfly v2.1 and earlier reject Redis 7.4 hashes with field TTLs. r2dfly copies these keys with typed commands instead. Dragonfly v2.2 accepts RESTORE for hashes with field TTLs.
 - **A headless copy does not resume after a crash,** and it exits if it runs out of memory. Use `simple-migration.sh` on a NiFi server for large copies. A headless copy also does not copy search indexes, and it warns before the copy starts when the source has them.
 - **With keyspace notifications, a dropped connection loses changes** until the reconciler repairs them. A sample pass finds part of the gap. A full pass finds all of it.
 - **A pending stream entry whose stream entry was deleted cannot be copied,** because XCLAIM ignores it.
@@ -900,7 +910,7 @@ For a one-time copy of many small keys, RedisShake sync_reader is about 1.7-2.1X
 
 ### Move from RedisShake to r2dfly
 
-1. Translate your RedisShake config: `./import-shake.sh shake.toml -o migrate.toml`.
+1. Translate your RedisShake config: `scripts/import-shake.sh shake.toml -o migrate.toml`.
 2. Read every warning. The importer turns `allow_command_group` and `skip_unknown_type` into real type filters, and lists Lua functions it cannot translate.
 3. Run a one-time copy into a test target with `simple-migration.sh`.
 4. Check the dead-letter records and compare key counts by prefix and type.
