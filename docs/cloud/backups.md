@@ -111,6 +111,13 @@ To import a Redis backup, follow the steps below:
 - Once the backup is visible in status **Ready**, you can restore it to a data store as
   described [above](#restoring-from-backup).
 
+### Compressed RDB Files (`.gz`)
+
+- RDB files compressed with gzip are supported. To import one, make sure the **Source URL** path ends with the
+  `.gz` suffix (for example, `https://example.com/dump.rdb.gz`).
+- The file is decompressed automatically during import, so there is no need to decompress it beforehand.
+- For signed URLs, the `.gz` suffix must be part of the object path, not only of the query string.
+
 ### RDB File Accessibility
 
 - The imported RDB file URL must be publicly accessible via HTTP(S) over the internet.
