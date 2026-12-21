@@ -45,6 +45,28 @@ Dragonfly Cloud BYOC separates management from workload execution:
 
 Because the agent initiates the connection, **you do not need to allow inbound internet access** to your Dragonfly instances for routine management.
 
+## What Gets Deployed in Your Cloud Account
+
+Dragonfly Cloud provisions the following in your cloud account (AWS or GCP):
+
+- **Virtual machines**: Dragonfly instances run on virtual machines (Amazon EC2 on AWS, Compute Engine on GCP). BYOC on GCP does not use Kubernetes (GKE).
+- **Persistent disks** attached to those virtual machines.
+- **Networking**: networks, subnets, firewall rules, and VPC peering connections for the [networks](../networks.md) you create in Dragonfly Cloud.
+- **Backup storage**: cloud storage buckets (Amazon S3 on AWS, Cloud Storage on GCP) that hold your backups.
+- **A data plane service account** (GCP) that the Dragonfly VMs run as. It can only read and write the backup storage.
+
+All of these resources are created and managed by Dragonfly Cloud through the access role described below.
+
+## Prerequisites
+
+Before onboarding, prepare the following:
+
+- A cloud account (AWS) or project (GCP) for BYOC workloads. Dragonfly recommends a dedicated one.
+- Permission to create IAM roles, service accounts, and role bindings in that account or project, so you can run the onboarding template.
+- On GCP, the **Compute Engine** and **Cloud Storage** APIs enabled in the project.
+- Enough quota for the VMs, disks, and networks Dragonfly Cloud needs to provision. Quotas vary by region and machine type; request increases ahead of time if you plan large data stores.
+- A region supported by Dragonfly Cloud for your cloud provider. See [Networks](../networks.md) for the regions you can select, or [contact us](https://www.dragonflydb.io/request-demo) to confirm a specific region.
+
 ## Access Model
 
 To let Dragonfly Cloud manage resources in your cloud account, you create a role with limited permissions and register it in the Dragonfly Cloud console.
@@ -54,6 +76,17 @@ To let Dragonfly Cloud manage resources in your cloud account, you create a role
 - For AWS:
     - Access is limited to resources tagged as `owner: dragonfly-cloud`.
     - Role assumption is protected with a **shared secret**, so only your Dragonfly Cloud BYOC account can use it.
+
+- For GCP:
+    - The Terraform template creates two custom IAM roles **in your project only** (not at the organization level) and grants the first to Dragonfly Cloud's service accounts.
+    - **`dragonflyByoc`** lets Dragonfly Cloud manage the data plane. It includes permissions to:
+        - Create, inspect, stop, reset, and delete Compute Engine VM instances and disks, and set their labels, metadata, tags, service account, and deletion protection.
+        - Create, inspect, and delete VPC networks, subnetworks, and firewall rules, and add or remove VPC peering.
+        - Create, inspect, list, and delete Cloud Storage buckets and the objects in them (used for backups).
+        - Read project metadata and machine types.
+    - **`dragonflyDataPlaneStorage`** is granted to the `prodv2-data-plane-instance` service account that the Dragonfly VMs run as. It only allows reading, writing, listing, and deleting backup objects, and reading bucket metadata.
+    - Dragonfly Cloud is also granted `roles/iam.serviceAccountUser` on the data plane service account only, so it can attach that account to the VMs it creates.
+    - The roles contain no IAM administration permissions, and nothing is granted outside the project you register.
 
 You can review the exact permissions in the public onboarding templates:
 
@@ -88,6 +121,36 @@ In a BYOC deployment:
 
 - **Dragonfly Cloud is responsible** for delivering the managed service, including provisioning workflows, operations, and service reliability, subject to the [Dragonfly Cloud SLA](https://www.dragonflydb.io/sla).
 - **You are responsible** for maintaining the required access to your cloud account and ensuring sufficient quotas and limits for the resources that Dragonfly Cloud needs to provision.
+
+## SLA
+
+BYOC data stores are covered by the [Dragonfly Cloud SLA](https://www.dragonflydb.io/sla), with an uptime target of **99.95%** for Multi AZ HA data stores.
+
+The SLA applies only while Dragonfly Cloud keeps the access it needs to operate, manage, and monitor your data stores. This means the IAM role, permissions, and resources created by the BYOC onboarding template must stay in place and unmodified, including security groups and firewall rules that Dragonfly Cloud manages. If this access is impaired, SLA obligations and service credits are suspended until access is fully restored. See section 3.4 of the SLA for the full terms.
+
+## Support
+
+BYOC support is provided under the Dragonfly Cloud [support plans](../support.md). To confirm which plan applies to your BYOC deployment, [contact us](https://www.dragonflydb.io/request-demo).
+
+## Billing
+
+BYOC billing has two parts:
+
+- **Cloud infrastructure**: your cloud provider bills you directly for the virtual machines, disks, networking, and storage that run in your account, based on actual consumption. Your existing cloud commitments and discounts apply.
+- **Dragonfly Cloud service fee**: Dragonfly bills you separately for the managed service. BYOC pricing is different from the [standard Dragonfly Cloud pricing](../billing/pricing.md), so [contact us](https://www.dragonflydb.io/request-demo) for a quote and an indicative breakdown of infrastructure and service costs for your workload.
+
+## Onboarding
+
+Onboarding starts with a proof-of-concept. After you [contact us](https://www.dragonflydb.io/request-demo), the Dragonfly team shares the onboarding template, you run it in your cloud account or project, and you register the resulting role in the Dragonfly Cloud console. After that you can create data stores as described below. Your account team can give you a timeline for your environment.
+
+## Compliance and HIPAA
+
+BYOC keeps your data and backups in your own cloud account, which helps you meet data residency and compliance requirements. A Business Associate Agreement (BAA) for HIPAA workloads is available for BYOC deployments only. [Contact us](https://www.dragonflydb.io/request-demo) to request one.
+
+Responsibilities are shared:
+
+- **Dragonfly Cloud** operates the service and control plane, and manages the data plane through the limited access role.
+- **You** own and secure your cloud account, including the account's IAM, network connectivity to your applications, quotas, and keeping the Dragonfly access role in place.
 
 ## Creating BYOC Data Stores
 
