@@ -141,7 +141,7 @@ BYOC billing has two parts:
 
 ## Onboarding
 
-Onboarding starts with a proof-of-concept. After you [contact us](https://www.dragonflydb.io/request-demo), the Dragonfly team shares the onboarding template, you run it in your cloud account or project, and you register the resulting role in the Dragonfly Cloud console. After that you can create data stores as described below. Your account team can give you a timeline for your environment.
+Onboarding starts with your contract. Contact us to get started. Once the contract is in place, the Dragonfly team enables BYOC and shares the onboarding template. You run it in your cloud account or project and register the resulting role in the Dragonfly Cloud console. After that, you can create data stores as described below.
 
 ## Compliance and HIPAA
 
