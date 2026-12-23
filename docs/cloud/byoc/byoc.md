@@ -66,7 +66,7 @@ Before onboarding, prepare the following:
 - Permission to create IAM roles, service accounts, and role bindings in that account or project, so you can run the onboarding template.
 - On GCP, the **Compute Engine** and **Cloud Storage** APIs enabled in the project.
 - Enough quota for the VMs, disks, and networks Dragonfly Cloud needs to provision. Quotas vary by region and machine type; request increases ahead of time if you plan large data stores.
-- A region supported by Dragonfly Cloud for your cloud provider. See [Networks](../networks.md) for the regions you can select, or [contact us](https://www.dragonflydb.io/request-demo) to confirm a specific region.
+- A supported region. All major AWS and GCP regions are supported, and a missing region can be added within 48 hours. Availability can vary by instance family. To confirm a specific region, email [support@dragonflydb.io](mailto:support@dragonflydb.io).
 
 ## Access Model
 
@@ -92,7 +92,7 @@ To let Dragonfly Cloud manage resources in your cloud account, you create a role
 You can review the exact permissions in the public onboarding templates:
 
 - AWS CloudFormation: [customer_role.yaml](https://prodv2-control-plane-byoc-public.s3.us-east-1.amazonaws.com/customer_role.yaml)
-- GCP Terraform: [main.tf](https://prodv2-control-plane-byoc-public.s3.us-east-1.amazonaws.com/main.tf)
+- GCP Terraform: [`main.tf`](https://prodv2-control-plane-byoc-public.s3.us-east-1.amazonaws.com/main.tf)
 
 For stricter isolation, Dragonfly recommends using a **dedicated cloud account or project** for BYOC workloads.
 
@@ -138,11 +138,11 @@ BYOC support is provided under the Dragonfly Cloud [support plans](../support.md
 BYOC billing has two parts:
 
 - **Cloud infrastructure**: your cloud provider bills you directly for the virtual machines, disks, networking, and storage that run in your account, based on actual consumption. Your existing cloud commitments and discounts apply.
-- **Dragonfly Cloud service fee**: Dragonfly bills you separately for the managed service. BYOC pricing is different from the [standard Dragonfly Cloud pricing](../billing/pricing.md), so [contact us](https://www.dragonflydb.io/request-demo) for a quote and an indicative breakdown of infrastructure and service costs for your workload.
+- **Dragonfly Cloud service fee**: Dragonfly bills you separately for the managed service. BYOC has a minimum charge. [Contact sales](https://www.dragonflydb.io/request-demo) for details.
 
 ## Onboarding
 
-Onboarding starts with your contract. Contact us to get started. Once the contract is in place, the Dragonfly team enables BYOC and shares the onboarding template. You run it in your cloud account or project and register the resulting role in the Dragonfly Cloud console. After that, you can create data stores as described below.
+Onboarding starts with your contract. [Contact us](https://www.dragonflydb.io/request-demo) to get started. Once the contract is in place, the Dragonfly team enables BYOC and shares the onboarding template. You run it in your cloud account or project and register the resulting role in the Dragonfly Cloud console. After that, you can create data stores as described below.
 
 ## Compliance and HIPAA
 
