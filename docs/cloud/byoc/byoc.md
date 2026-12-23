@@ -49,6 +49,7 @@ Because the agent initiates the connection, **you do not need to allow inbound i
 
 Dragonfly Cloud provisions the following in your cloud account (AWS or GCP):
 
+- **Virtual machines**: Dragonfly instances run on virtual machines (Amazon EC2 on AWS, Compute Engine on GCP).
 - **Persistent disks** attached to those virtual machines.
 - **Networking**: networks, subnets, firewall rules, and VPC peering connections for the [networks](../networks.md) you create in Dragonfly Cloud.
 - **Backup storage**: cloud storage buckets (Amazon S3 on AWS, Cloud Storage on GCP) that hold your backups.
