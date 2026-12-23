@@ -53,9 +53,10 @@ Dragonfly Cloud provisions the following in your cloud account (AWS or GCP):
 - **Persistent disks** attached to those virtual machines.
 - **Networking**: networks, subnets, firewall rules, and VPC peering connections for the [networks](../networks.md) you create in Dragonfly Cloud.
 - **Backup storage**: cloud storage buckets (Amazon S3 on AWS, Cloud Storage on GCP) that hold your backups.
-- **A data plane service account** (GCP) that the Dragonfly VMs run as. It can only read and write the backup storage.
 
-All of these resources are created and managed by Dragonfly Cloud through the access role described below.
+Dragonfly Cloud creates and manages these resources through the access role described below.
+
+On GCP, the onboarding Terraform template, which you run, also creates a **data plane service account** that the Dragonfly VMs run as. Its custom role only grants access to backup storage. Dragonfly Cloud's access role does not include permission to create service accounts.
 
 ## Prerequisites
 
