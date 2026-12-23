@@ -16,6 +16,12 @@ import PageTitle from '@site/src/components/PageTitle';
 
 Create an ACL user with the specified rules or modify the rules of an existing user.
 
+:::note
+Commands that are already blocked, such as `BLPOP`, and commands already queued in a `MULTI` transaction are not checked again when the rules change.
+To stop them, run [`CLIENT KILL USER username`](../server-management/client-kill.md) after `ACL SETUSER`.
+See [Updating Permissions of Connected Users](../../managing-dragonfly/acl.md#updating-permissions-of-connected-users).
+:::
+
 ## ACL Rules
 
 Dragonfly ACL rules are split into four categories:
