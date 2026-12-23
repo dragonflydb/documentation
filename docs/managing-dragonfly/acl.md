@@ -47,7 +47,7 @@ to authenticate.
 Note that if the password is changed and a user has already `authenticated` then they don't need to re-authenticate until they reconnect.
 Basically, password change does not act as a connection eviction mechanism. However, if the `ACL DELUSER` is used to remove the user from the system,
 then their connection is killed by the system. Furthermore, any change to a user's permission list with `ACL SETUSER` will propagate to the already
-active and authenticated connections.
+active and authenticated connections. See [Updating Permissions of Connected Users](#updating-permissions-of-connected-users) for commands that are already in progress.
 
 Also note that the flag `--requirepass` also changes the `default` user password. So, if during Dragonfly startup the flag `requirepass` is set,
 then the `default` user's password will be the one specified in that flag.
@@ -204,6 +204,25 @@ Just like `Keys`, `Pub/Sub` commands use a glob-style pattern to control access 
 For example, if a user's ACL contains the pattern `&fo&` and the user tries to `PPSUBSRIBE foo`, it would fail.
 However, if the user's ACL contains the pattern `&foo` instead, it would pass.
 This restriction does not exist on the rest of the family of pub/sub commands.
+
+## Updating Permissions of Connected Users
+
+`ACL SETUSER` replies before the new rules reach all open connections of the user, so for a short time they may still run commands under the old rules.
+After that, every new command is checked against the new rules. Permissions are checked when a command is issued, which affects work that is already in progress:
+
+- **Pub/Sub**: connections subscribed to a channel or pattern that the new rules do not allow are closed. Other connections of the user stay open.
+- **Blocked commands**: a command that is already waiting, such as `BLPOP` or `XREAD BLOCK`, is not checked again. It can still return data from a key that the user can no longer access.
+- **Transactions**: commands are checked when they are queued after `MULTI`. Commands that were queued before the update still run on `EXEC`, as long as the user may run `EXEC` itself.
+
+To make sure that nothing continues under the old rules, update the user first and then close its connections with [`CLIENT KILL`](../command-reference/server-management/client-kill.md):
+
+```
+ACL SETUSER John resetkeys ~public:*
+CLIENT KILL USER John
+```
+
+This cancels blocked commands and discards queued transactions. Clients that reconnect get the new rules.
+`CLIENT KILL` skips the connection that calls it by default, and connections to the [admin port](./flags.md#--admin_port) unless it is called from that port.
 
 ## Persistence
 
