@@ -172,4 +172,4 @@ BYOC is the ideal deployment model if your organization requires:
 - **Optimized cloud cost alignment** by leveraging your existing enterprise discounts, cloud spend commitments, or specific procurement workflows.
 
 ## Getting Started
-To evaluate Dragonfly Cloud BYOC for your environment, [contact us](https://www.dragonflydb.io/request-demo) to start a proof-of-concept.
+To evaluate Dragonfly Cloud BYOC for your environment, email [support@dragonflydb.io](mailto:support@dragonflydb.io) or [request a demo](https://www.dragonflydb.io/request-demo).
