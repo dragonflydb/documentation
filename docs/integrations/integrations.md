@@ -31,6 +31,7 @@ providing users with peace of mind and confidence in the stability and performan
 - [Relay](./relay.md): Next-generation shared in-memory caching layer for PHP.
 - [Sidekiq](./sidekiq.md): Simple and efficient background job processing for Ruby.
 - [Tabularis](./tabularis.md): Open source desktop SQL workspace with a Redis plugin for browsing keys, editing values, and reading server stats.
+- [Termalin](./termalin.md): Desktop SSH client with a built-in database client for browsing keys, running commands, and editing values.
 
 ## Making the Switch
 
