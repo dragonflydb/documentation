@@ -13,10 +13,10 @@ Dragonfly speaks the Redis protocol, so Termalin connects to it with its **Redis
 
 ## TL;DR
 
-Run Dragonfly with its port published, then add a **Data** entry in Termalin with the **Redis** engine, pointed at `localhost` and port `6379`.
+Run Dragonfly with its port published on your own computer, then add a **Data** entry in Termalin with the **Redis** engine, pointed at `localhost` and port `6379`.
 
 ```sh
-docker run -p 6379:6379 --ulimit memlock=-1 docker.dragonflydb.io/dragonflydb/dragonfly:latest
+docker run -p 127.0.0.1:6379:6379 --ulimit memlock=-1 docker.dragonflydb.io/dragonflydb/dragonfly:latest
 ```
 
 ## Running Termalin with Dragonfly
@@ -24,8 +24,10 @@ docker run -p 6379:6379 --ulimit memlock=-1 docker.dragonflydb.io/dragonflydb/dr
 ### 1. Start Dragonfly
 
 ```sh
-docker run -p 6379:6379 --ulimit memlock=-1 docker.dragonflydb.io/dragonflydb/dragonfly:latest
+docker run -p 127.0.0.1:6379:6379 --ulimit memlock=-1 docker.dragonflydb.io/dragonflydb/dragonfly:latest
 ```
+
+This makes Dragonfly reachable only from your own computer. Set a password with `--requirepass` before you open the port to other machines.
 
 See [Getting Started](../getting-started/docker.md) for other installation options.
 
@@ -52,6 +54,7 @@ Download Termalin from [termal.in](https://termal.in) or the [releases page](htt
 
 ## Limitations
 
+- TLS connections and connections through an SSH host have not been tested with Dragonfly yet.
 - The key list runs `KEYS` with a pattern, so avoid opening it on a production instance with a very large keyspace. The groups are counted with `SCAN` and cover about the first 5,000 keys.
 - Editing a string value in the list sends a plain `SET`, which removes the key's TTL. Set the TTL again after the edit.
 - Hashes, lists, sets, sorted sets, and streams are changed with commands, not in the list.
