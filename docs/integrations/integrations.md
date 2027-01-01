@@ -20,6 +20,7 @@ Despite Dragonfly's promise of a seamless switch, the Dragonfly community invest
 Our commitment ensures that these projects are not just compatible but are officially supported,
 providing users with peace of mind and confidence in the stability and performance enhancements Dragonfly offers.
 
+- [Automatio](./automatio.md): Hosted AI agent in a chat that saves, reads and lists keys with a standard Redis client.
 - [BullMQ](./bullmq.md): Premium job and message queue system for Node.js.
 - [ClickHouse](./clickhouse.md): Ultra fast and resource efficient open-source database for real-time applications and analytics.
 - [DBine](./dbine.md): Free, open source desktop database manager with a key browser, a command editor, and a server monitor.
